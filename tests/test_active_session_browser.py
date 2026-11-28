@@ -1152,3 +1152,152 @@ def test_rfid_history_table_matches_dashboard_and_links_offline(tmp_path):
                     context.close()
         finally:
             browser.close()
+
+
+def _seed_rfid_browser_acceptance(db_path):
+    """Shared RFID, distinct tenant data, duplicate, zero and unknown energy."""
+    from ocpp_reports.warehouse.schema import _schema
+    with sqlite3.connect(db_path) as db:
+        _schema(db)
+        ensure_collector_schema(db)
+        db.execute("INSERT INTO sources(source_id,cursor) VALUES (?,?)", ("local", 0))
+        db.execute("INSERT INTO collector_cursors(source_id,sequence) VALUES (?,?)", ("remote", 1))
+        db.execute("INSERT INTO collector_charger_locations VALUES (?,?,?)", ("local", "cp-local", "East"))
+        db.execute("INSERT INTO collector_charger_locations VALUES (?,?,?)", ("remote", "cp-remote", "West"))
+        for n in range(1, 26):
+            day, hour = (30, n) if n <= 20 else (31, n - 20)
+            started = f"2026-10-{day}T{hour:02d}:00:00Z"
+            stopped = f"2026-10-{day}T{hour:02d}:30:00Z" if n != 25 else None
+            payload = {"id": n, "charger_id": "cp-local", "connector_id": 1,
+                       "rfid": "A/B+&", "started_at": started, "stopped_at": stopped,
+                       "state": "open" if n == 25 else "closed", "active": n == 25,
+                       "energy_wh": None if n == 25 else 0 if n == 24 else 1000}
+            db.execute("INSERT INTO current_transactions VALUES (?,?,?,?,?,?,?,?)",
+                       ("local", "cp-local", n, 0, 0, "hash", json.dumps(payload), started))
+            if n == 1:
+                # The local current projection must win over a conflicting replica.
+                duplicate = {**payload, "energy_wh": 99000}
+                db.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
+                           ("local", "transaction", "cp-local:1", 1, json.dumps(duplicate)))
+        for n, tag, energy in [(1, "A/B+&", 5000), (2, "A/B+&", 5000), (3, "REMOTE-ONLY", 7000)]:
+            payload = {"id": n, "charger_id": "cp-remote", "connector_id": 1,
+                       "rfid": tag, "started_at": f"2026-10-31T0{n}:00:00Z",
+                       "stopped_at": f"2026-10-31T0{n}:30:00Z",
+                       "state": "closed", "active": False, "energy_wh": energy}
+            db.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
+                       ("remote", "transaction", f"cp-remote:{n}", n, json.dumps(payload)))
+
+
+def test_rfid_history_freeze_acceptance_offline(tmp_path):
+    # CI's dedicated browser job must execute this test, not silently skip it.
+    if os.environ.get("OCPP_BROWSER_ARTIFACT_DIR"):
+        import playwright.sync_api as playwright
+    else:
+        playwright = pytest.importorskip("playwright.sync_api")
+    db_path = tmp_path / "synthetic-rfid.sqlite"
+    _seed_rfid_browser_acceptance(db_path)
+    origin = "http://reports.test"
+    client = TestClient(create_app(db_path, allowed_source_ids=("local",), timezones=("UTC",)),
+                        base_url=origin)
+    other = TestClient(create_app(db_path, allowed_source_ids=("remote",), timezones=("UTC",)),
+                       base_url=origin)
+    # Independent scope checks, not a claim about the production login session.
+    assert client.get("/rfid", params={"rfid": "REMOTE-ONLY"}).status_code == 404
+    assert client.get("/transactions/remote/cp-remote/1").status_code == 404
+    assert other.get("/transactions/local/cp-local/1").status_code == 404
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        try:
+            for label, width, height, mobile in (
+                ("desktop", 1440, 900, False), ("tablet", 768, 1024, False),
+                ("phone", 390, 844, True),
+            ):
+                for scheme in ("light", "dark"):
+                    context = browser.new_context(
+                        viewport={"width": width, "height": height}, is_mobile=mobile,
+                        has_touch=mobile, color_scheme=scheme, locale="es-MX",
+                        service_workers="block")
+                    try:
+                        counts = {"GET": 0}
+                        context.route("**/*", _offline_route(client, counts))
+                        page = context.new_page()
+                        page.set_default_timeout(5000)
+                        page.goto(origin + "/?tx_view=all&tz=UTC", wait_until="load")
+                        card = page.locator("#rfid-cards tbody tr")
+                        assert card.count() == 1
+                        assert card.locator("td").all_inner_texts() == [
+                            "A/B+&", "23", "23.00", "2026-10-31 05:00 UTC", "East"]
+                        assert "REMOTE-ONLY" not in page.locator("#rfid-cards").inner_text()
+                        assert page.locator(".transactions-panel tbody tr").count() == 10
+                        # Actual dashboard search submit, plus existing date/location query contract.
+                        search = page.locator("#dashboard-search")
+                        search.fill("no-such-location")
+                        search.press("Enter")
+                        page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get("filter") == ["no-such-location"])
+                        assert "Sin tarjetas RFID" in page.locator("#rfid-cards").inner_text()
+                        page.goto(origin + "/?tx_view=all&tz=UTC&filter=East&location=East"
+                                  "&date_from=2026-10-31&date_to=2026-10-31", wait_until="load")
+                        card = page.locator("#rfid-cards tbody tr")
+                        assert card.locator("td").all_inner_texts() == [
+                            "A/B+&", "3", "3.00", "2026-10-31 05:00 UTC", "East"]
+                        card.get_by_role("link", name="A/B+&").click()
+                        page.wait_for_url(lambda url: urlsplit(url).path == "/rfid")
+                        assert parse_qs(urlsplit(page.url).query)["rfid"] == ["A/B+&"]
+                        assert page.get_by_role("heading", name="Tarjeta RFID: A/B+&").is_visible()
+                        assert "23 cargas exitosas · 23.00 kWh · 25 sesiones" in page.locator("main section").first.inner_text()
+                        chart = page.get_by_role("img", name="Energía acumulada por sesión en kWh")
+                        assert chart.is_visible()
+                        titles = chart.locator("circle title").all_text_contents()
+                        assert len(titles) == 24
+                        for n, title in enumerate(titles, 1):
+                            assert f"cp-local #{n} ·" in title
+                            expected = n if n <= 23 else 23
+                            assert title.endswith(f"{expected:.2f} kWh acumulados")
+                        assert "0.00 kWh de sesión" in titles[-1]
+                        points = chart.locator("polyline").get_attribute("points").split()
+                        ys = [float(point.split(",")[1]) for point in points]
+                        assert len(ys) == 24
+                        assert all(a >= b for a, b in zip(ys, ys[1:]))
+                        assert ys[-1] == ys[-2]
+                        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                        assert page.locator('nav[aria-label="Páginas de sesiones"]').inner_text().find("Página 1 de 2") >= 0
+                        table = page.get_by_role("region", name="Sesiones de la tarjeta")
+                        def ids():
+                            links = table.locator('a[href^="/transactions/"]').all()
+                            paths = [urlsplit(link.get_attribute("href")).path for link in links]
+                            assert all(path.startswith("/transactions/local/cp-local/") for path in paths)
+                            return [int(path.rsplit("/", 1)[1]) for path in paths]
+                        first = ids()
+                        assert len(first) == 20 and len(set(first)) == 20
+                        if os.environ.get("OCPP_BROWSER_ARTIFACT_DIR"):
+                            _shot(page, f"rfid-history-{label}-{scheme}.png")
+                        page.locator('nav[aria-label="Páginas de sesiones"] a[rel="next"]').click()
+                        page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get("page") == ["2"])
+                        second = ids()
+                        assert len(second) == 5 and set(first).isdisjoint(second)
+                        assert set(first + second) == set(range(1, 26))
+                        assert page.get_by_role("img", name="Energía acumulada por sesión en kWh").locator(
+                            "circle title").all_text_contents() == titles
+                        assert "Página 2 de 2" in page.locator('nav[aria-label="Páginas de sesiones"]').inner_text()
+                        assert counts["GET"] > 0
+                    finally:
+                        context.close()
+            # Same RFID, a separate configured tenant scope, independent totals.
+            remote_context = browser.new_context(service_workers="block")
+            try:
+                remote_context.route("**/*", _offline_route(other, {"GET": 0}))
+                page = remote_context.new_page()
+                page.goto(origin + "/?tx_view=all&tz=UTC", wait_until="load")
+                card = page.locator("#rfid-cards tbody tr").filter(has_text="A/B+&")
+                assert card.locator("td").all_inner_texts()[:3] == ["A/B+&", "2", "10.00"]
+                card.get_by_role("link", name="A/B+&").click()
+                page.wait_for_url(lambda url: urlsplit(url).path == "/rfid")
+                assert "2 cargas exitosas · 10.00 kWh · 2 sesiones" in page.locator("main section").first.inner_text()
+                assert page.get_by_role("region", name="Sesiones de la tarjeta").locator(
+                    'a[href^="/transactions/remote/cp-remote/"]').count() == 2
+                assert page.get_by_role("region", name="Sesiones de la tarjeta").locator(
+                    'a[href^="/transactions/local/"]').count() == 0
+            finally:
+                remote_context.close()
+        finally:
+            browser.close()
