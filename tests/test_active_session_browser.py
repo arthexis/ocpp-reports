@@ -1226,7 +1226,7 @@ def test_rfid_history_freeze_acceptance_offline(tmp_path):
                         card = page.locator("#rfid-cards tbody tr")
                         assert card.count() == 1
                         assert card.locator("td").all_inner_texts() == [
-                            "A/B+&", "23", "23.00", "2026-10-31 05:00", "East"]
+                            "A/B+&", "23", "23.00", "2026-10-31 05:00 UTC", "East"]
                         assert "REMOTE-ONLY" not in page.locator("#rfid-cards").inner_text()
                         assert page.locator(".transactions-panel tbody tr").count() == 10
                         # Actual dashboard search submit, plus existing date/location query contract.
@@ -1239,7 +1239,7 @@ def test_rfid_history_freeze_acceptance_offline(tmp_path):
                                   "&date_from=2026-10-31&date_to=2026-10-31", wait_until="load")
                         card = page.locator("#rfid-cards tbody tr")
                         assert card.locator("td").all_inner_texts() == [
-                            "A/B+&", "3", "3.00", "2026-10-31 05:00", "East"]
+                            "A/B+&", "3", "3.00", "2026-10-31 05:00 UTC", "East"]
                         card.get_by_role("link", name="A/B+&").click()
                         page.wait_for_url(lambda url: urlsplit(url).path == "/rfid")
                         assert parse_qs(urlsplit(page.url).query)["rfid"] == ["A/B+&"]
