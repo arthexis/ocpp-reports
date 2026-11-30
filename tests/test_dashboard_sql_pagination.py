@@ -288,6 +288,11 @@ def test_rfid_history_period_filters_chart_table_and_scope(tmp_path):
         assert response.text.count("<circle ") == count
         assert f'value="{period}" selected' in response.text
         assert 'id="rfid-period"' in response.text
+        assert response.text.count('id="rfid-period"') == 1
+        chart_start = response.text.index("<h2>Energía acumulada (kWh)</h2>")
+        chart_end = response.text.index("</section>", chart_start)
+        assert chart_start < response.text.index('id="rfid-period"') < chart_end
+        assert response.text.index("<h2>Sesiones de carga</h2>") > chart_end
         assert "Cada punto suma" not in response.text
         assert "cp-remote" not in response.text
     second = client.get("/rfid", params={"rfid": "period-card", "tz": "UTC", "period": "week", "page": 2})

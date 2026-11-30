@@ -1147,42 +1147,50 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             with sqlite3.connect(warehouse.resolve().as_uri() + "?mode=ro", uri=True) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA query_only=ON")
+                db.execute("BEGIN")  # Read both projections in the same snapshot.
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 result = query_transaction_page(
                     db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
                     term="", status="", location="", date_from=date_from, date_to=date_to, zone=selected_zone,
                     view="all", page=page, rfid=rfid, card_history=True, others=otros,
                 )
-                # A known card with no recent sessions is an empty period,
-                # not a missing card. Check existence in the identical scope.
-                known = bool(result["total"])
-                if not known and period != "all":
-                    known = bool(query_transaction_page(
-                        db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
-                        term="", status="", location="", date_from="", date_to="", zone=selected_zone,
-                        view="all", page=1, rfid=rfid, others=otros,
-                    )["total"])
+                # Keep lifetime cumulative values independent of the visible period.
+                # Read only the same authorized card projection, including old sessions.
+                history = result if period == "all" else query_transaction_page(
+                    db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
+                    term="", status="", location="", date_from="", date_to="", zone=selected_zone,
+                    view="all", page=1, rfid=rfid, card_history=True, others=otros,
+                )
+                known = bool(history["total"])
         except (OSError, sqlite3.Error, ValueError) as exc:
             raise HTTPException(503, "Warehouse unavailable") from exc
         if not known:
             raise HTTPException(404, "Card not found")
         points = result["card_points"]
         cumulative_kwh = 0.0
-        for point in points:
+        lifetime_by_session = {}
+        for point in history["card_points"]:
             if point["kwh"] is not None:
                 cumulative_kwh += point["kwh"]
-                point["cumulative_kwh"] = cumulative_kwh
-            else:
-                point["cumulative_kwh"] = None
-        peak = max(1, cumulative_kwh)
+                identity = (point["source_id"], point["charger_id"], point["id"])
+                lifetime_by_session[identity] = cumulative_kwh
+        period_energy_kwh = sum(point["kwh"] for point in points if point["kwh"] is not None)
+        for point in points:
+            identity = (point["source_id"], point["charger_id"], point["id"])
+            point["cumulative_kwh"] = lifetime_by_session.get(identity)
+        visible = [point["cumulative_kwh"] for point in points if point["cumulative_kwh"] is not None]
+        floor = min(visible, default=0.0)
+        peak = max(visible, default=0.0)
+        if peak <= floor:
+            peak = floor + 1.0  # A single or flat measurement still has a valid axis.
         for i, point in enumerate(points):
             point["x"] = 65 + 645 * i / max(1, len(points) - 1)
-            point["y"] = (205 - 180 * point["cumulative_kwh"] / peak
+            point["y"] = (205 - 180 * (point["cumulative_kwh"] - floor) / (peak - floor)
                           if point["cumulative_kwh"] is not None else None)
         return templates.TemplateResponse(request, "rfid_detail.html.j2", {
             "title": title, "brand_image_url": brand_image_url, "rfid": rfid, "otros": otros,
             "timezone": selected_zone, "result": result, "points": points, "peak": peak,
-            "energy_kwh": cumulative_kwh, "period": period,
+            "energy_kwh": period_energy_kwh, "period": period, "floor": floor,
         }, headers={"Cache-Control": "no-store"})
 
     @app.get("/transactions/{source_id}/{charger_id}/{transaction_id}", response_class=HTMLResponse)
