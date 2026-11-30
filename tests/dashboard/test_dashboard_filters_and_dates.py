@@ -117,7 +117,11 @@ def test_dashboard_text_status_location_and_date_filters(monkeypatch, tmp_path):
     assert "cp-b" in client.get("/api/snapshot").json()["connectors"][1]["charger_id"]
 
 
-def test_group_repeated_events_by_source_charger_action():
+def test_group_repeated_events_by_source_charger_action(tmp_path):
+    import json
+    import sqlite3
+    from ocpp_reports.warehouse.schema import _schema
+    from ocpp_reports.warehouse.event_groups import event_groups_page, event_group_details
     events = [
         {"source_id": "a", "charger_id": "cp", "kind": "ocpp", "action": "Heartbeat", "id": 8},
         {"source_id": "a", "charger_id": "cp", "kind": "ocpp", "action": "Heartbeat", "id": 7},
@@ -133,10 +137,23 @@ def test_group_repeated_events_by_source_charger_action():
          "action": "StartTransaction", "id": 2},
         {"source_id": "b", "charger_id": "cp", "kind": "ocpp", "action": "Heartbeat", "id": 1},
     ]
-    grouped = web._group_events(events)
-    assert [len(g["items"]) for g in grouped] == [2, 2, 1, 1, 1, 1]
-    assert grouped[0]["items"][0]["id"] == 8
-    assert sum(len(g["items"]) for g in grouped) == len(events)
+    db = tmp_path / "events.sqlite"
+    with sqlite3.connect(db) as conn:
+        _schema(conn)
+        conn.executemany("INSERT INTO sources(source_id,cursor) VALUES (?,0)", [("a",), ("b",)])
+        for event in events:
+            event["at"] = f"2026-10-31T12:00:{event['id']:02d}Z"
+            conn.execute("INSERT INTO events(source_id,event_id,payload) VALUES (?,?,?)",
+                         (event["source_id"], event["id"], json.dumps(event)))
+    grouped = event_groups_page(db, allowed_source_ids=("a", "b"))["groups"]
+    assert [g["event_count"] for g in grouped] == [2, 2, 1, 1, 1, 1]
+    assert grouped[0]["first_event_id"] == 8
+    assert sum(g["event_count"] for g in grouped) == len(events)
+    for group in grouped:
+        details = event_group_details(db, group_source=group["source_id"],
+                                      first_event_id=group["first_event_id"],
+                                      allowed_source_ids=("a", "b"))
+        assert len(details["events"]) == group["event_count"]
 
 
 def test_invalid_instance_timezone_rejected(tmp_path):
