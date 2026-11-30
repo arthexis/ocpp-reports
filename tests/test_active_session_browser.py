@@ -1002,7 +1002,7 @@ def test_shared_table_heading_alignment_offline(tmp_path, monkeypatch):
         browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
         try:
             for scheme in ("light", "dark"):
-                for width in (1920, 1200, 700, 390):
+                for width in (1920, 1200, 700, 521, 520, 390, 320):
                     context = browser.new_context(viewport={"width": width, "height": 900},
                                                   color_scheme=scheme, locale="es-MX",
                                                   is_mobile=width <= 520, has_touch=width <= 520)
@@ -1015,6 +1015,19 @@ def test_shared_table_heading_alignment_offline(tmp_path, monkeypatch):
                         assert heading.count() == 1
                         assert heading.is_visible()
                         assert heading.evaluate("(el) => el.scrollWidth <= el.clientWidth + 2")
+                    rfid = page.locator("#rfid-cards table")
+                    users = page.locator("#dashboard-users table")
+                    assert rfid.locator("th:visible").all_inner_texts() == (
+                        ["RFID", "Cargas", "Energía (kWh)", "Ubicación"] if width <= 520 else
+                        ["RFID", "Cargas", "Energía (kWh)", "Último acceso", "Ubicación"])
+                    assert users.locator("th:visible").all_inner_texts() == (
+                        ["Usuario", "Dashboard", "Permisos"] if width <= 520 else
+                        ["Usuario", "Dashboard", "Permisos", "Último acceso"])
+                    assert users.locator("tbody tr").first.locator("td:visible").count() == (3 if width <= 520 else 4)
+                    assert rfid.locator("td.empty").is_visible()
+                    if width <= 520:
+                        assert users.evaluate("(e) => e.scrollWidth <= e.parentElement.clientWidth + 2")
+                        assert rfid.evaluate("(e) => e.scrollWidth <= e.parentElement.clientWidth + 2")
                     action = page.locator("#dashboard-users .table-panel-actions a")
                     control = page.locator("#connectors .table-panel-actions button.selected")
                     style = """el => {const s=getComputedStyle(el);return [

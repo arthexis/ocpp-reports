@@ -68,7 +68,7 @@ def manage_user(path, username, *, role=None, active=None, password=None):
         db.execute("DELETE FROM dashboard_sessions WHERE user_id=?", (username,))
 
 
-def dashboard_account_directory(path, *, tenant: str) -> list[dict]:
+def dashboard_account_directory(path, *, tenant: str, active_only: bool = False) -> list[dict]:
     """Tenant-limited, read-only directory. Never return credentials or tokens."""
     if not tenant:
         return []
@@ -78,11 +78,13 @@ def dashboard_account_directory(path, *, tenant: str) -> list[dict]:
             # Only the authenticated central administrator may see other tenants.
             rows = db.execute(
                 "SELECT user_id,tenant_id,role,active,last_login_at FROM dashboard_users "
-                "ORDER BY tenant_id,user_id LIMIT 200").fetchall()
+                + ("WHERE active=1 " if active_only else "")
+                + "ORDER BY tenant_id,user_id LIMIT 200").fetchall()
         else:
             rows = db.execute(
                 "SELECT user_id,tenant_id,role,active,last_login_at FROM dashboard_users "
-                "WHERE tenant_id=? ORDER BY user_id LIMIT 200", (tenant,)).fetchall()
+                "WHERE tenant_id=? " + ("AND active=1 " if active_only else "")
+                + "ORDER BY user_id LIMIT 200", (tenant,)).fetchall()
     return [{"user_id": user, "tenant_id": scope, "role": role, "active": bool(active),
              "last_login_at": last_login} for user, scope, role, active, last_login in rows]
 

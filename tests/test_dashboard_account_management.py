@@ -203,3 +203,26 @@ def test_self_lockout_protected_and_last_admin_retained(tmp_path, monkeypatch):
                 "SELECT role,active FROM dashboard_users WHERE user_id='admin-main'"
             ).fetchone() == ("admin", 1)
         assert admin.get("/accounts").status_code == 200
+
+
+def test_dashboard_summary_excludes_disabled_accounts_without_changing_management(tmp_path, monkeypatch):
+    from ocpp_reports.dashboard_login import dashboard_account_directory
+    auth, app = _setup(tmp_path, monkeypatch)
+    provision(auth, "disabled-local", OP_PASS, "operator", "administration")
+    provision(auth, "disabled-remote", OP_PASS, "operator", "porsche")
+    with sqlite3.connect(auth) as db:
+        db.execute("UPDATE dashboard_users SET active=0 WHERE user_id IN ('disabled-local','disabled-remote')")
+    assert "disabled-local" in {r["user_id"] for r in dashboard_account_directory(auth, tenant="administration")}
+    assert {r["user_id"] for r in dashboard_account_directory(auth, tenant="porsche", active_only=True)} == {"hidden-other"}
+    with TestClient(app, base_url=ORIGIN) as admin:
+        login(admin, "admin-main", ADMIN_PASS)
+        html = admin.get("/").text
+        panel = html.split('id="dashboard-users"', 1)[1].split("</section>", 1)[0]
+        assert "<th>Cuenta</th>" not in panel
+        assert "disabled-local" not in panel and "disabled-remote" not in panel
+        assert "admin-main" in panel and "operator-a" in panel and "hidden-other" in panel
+        assert "<th>Último acceso</th>" in panel
+        accounts = admin.get("/accounts").text
+        assert "disabled-local" in accounts and "disabled-remote" not in accounts
+        selected = admin.get("/accounts?user=disabled-local").text
+        assert 'name="username" value="disabled-local"' in selected
