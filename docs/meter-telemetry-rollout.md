@@ -1,4 +1,4 @@
-# MeterValues telemetry: additive export and append-only replication
+# Measurement history and replication
 
 This procedure requires separate operator authorization for any live apply. Verify authenticated collector capabilities before enabling measurement replication.
 
@@ -92,3 +92,7 @@ historical OCPP replay, or SQLite UPDATE of original `energy_samples`.
 * On failure after an append, keep the journal and sample bytes immutable.
   Recover by bringing Collector and Forwarder back to a compatible version,
   not by deleting sample rows or rewinding cursors.
+
+## Reading transaction timelines
+
+Local immutable samples and accepted collector sample/enrichment records are the source of measured series. A collector without history cannot reconstruct it from latest projections. Session-level SoC endpoints do not establish a SoC series. Scope samples to the exact source, charger, connector and transaction. Incomplete coverage, missing provenance and counter resets must remain visible as missing or discontinuous data. Never fabricate points or substitute nominal values.
