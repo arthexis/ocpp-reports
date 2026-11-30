@@ -17,14 +17,9 @@ OPERATOR = "operator@example.org"
 
 
 @pytest.fixture
-def scenario(tmp_path, monkeypatch):
+def scenario(tmp_path, monkeypatch, offline_smtp_environment):
     """All network activity is replaced by a controllable in-memory SMTP fake."""
-    db = tmp_path / "outbox.sqlite3"
-    monkeypatch.setenv("OCPP_REPORTS_OUTBOX", str(db))
-    monkeypatch.setenv("OCPP_REPORTS_OPERATOR_EMAIL", OPERATOR)
-    monkeypatch.setenv("OCPP_REPORTS_SMTP_HOST", "offline.invalid")
-    monkeypatch.setenv("OCPP_REPORTS_SMTP_FROM", "reports@example.org")
-    monkeypatch.setenv("OCPP_REPORTS_SMTP_TLS", "starttls")
+    db = offline_smtp_environment
     state = {"mode": "ok", "accepted": [], "attempts": 0}
 
     class SMTP:

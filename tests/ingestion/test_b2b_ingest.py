@@ -12,11 +12,6 @@ from ocpp_reports.ingest import ingest_page, load_page
 FIXTURE = TEST_ROOT / "fixtures" / "csms_export_v1_page.json"
 
 
-@pytest.fixture
-def page():
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))
-
-
 def _count(db, table):
     with sqlite3.connect(db) as conn:
         return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]

@@ -11,11 +11,6 @@ from ocpp_reports.csms_export import validate_export
 FIXTURE = TEST_ROOT / "fixtures" / "csms_export_v1_page.json"
 
 
-@pytest.fixture
-def page():
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))
-
-
 def test_sanitized_export_contract(page):
     assert validate_export(page) is page
     assert page["data"]["transactions"][0]["energy_wh"] is None

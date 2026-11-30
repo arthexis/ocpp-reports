@@ -19,14 +19,9 @@ OPERATOR = "operator@example.org"
 
 
 @pytest.fixture
-def harness(tmp_path, monkeypatch):
+def harness(tmp_path, monkeypatch, offline_smtp_environment):
     """Fixed summary/v1 data, isolated SQLite and in-memory SMTP transport."""
-    db = tmp_path / "outbox.sqlite3"
-    monkeypatch.setenv("OCPP_REPORTS_OUTBOX", str(db))
-    monkeypatch.setenv("OCPP_REPORTS_OPERATOR_EMAIL", OPERATOR)
-    monkeypatch.setenv("OCPP_REPORTS_SMTP_HOST", "offline.invalid")
-    monkeypatch.setenv("OCPP_REPORTS_SMTP_FROM", "reports@example.org")
-    monkeypatch.setenv("OCPP_REPORTS_SMTP_TLS", "starttls")
+    db = offline_smtp_environment
     messages = []
 
     class SMTP:
