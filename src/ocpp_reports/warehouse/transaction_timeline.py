@@ -33,15 +33,42 @@ def _temperature(value):
     return value if type(value) in (int, float) and math.isfinite(value) and -273.15 <= value <= 1000 else None
 
 
+def _verified_sample(row, *, charger, connector, tx_id, start, stop, now):
+    event_id, sample_index, payload, enrichment = row
+    try:
+        item = json.loads(payload)
+        if enrichment is not None:
+            verified = verified_overlay(item, payload, json.loads(enrichment))
+            if verified is not None:
+                item = verified
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(item, dict) or (
+            item.get("source_event_id") != event_id or
+            item.get("sample_index") != sample_index or
+            item.get("charger_id") != charger or
+            type(item.get("connector_id")) is not int or
+            item["connector_id"] != connector or
+            type(item.get("transaction_id")) is not int or
+            item["transaction_id"] != tx_id):
+        return None
+    at = _when(item.get("at"))
+    if at is None or at < start or at > now or (stop is not None and at > stop):
+        return None
+    return item, at
+
+
 def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit: int = 2048,
-                         point_limit: int = 120) -> dict:
+                         point_limit: int = 120, include_current_max: bool = False) -> dict:
     """Fetch no more than scan_limit+1 indexed samples in a proven event window.
 
     A missing local cursor window is *not* permission to scan the whole source.
     Window existence alone does not certify complete historical coverage.
+    Opt-in current maximum streams all retained samples in that same indexed
+    window, without expanding the bounded graph or storing all samples.
     """
     empty = {"points": [], "limited": False, "discontinuous": False,
-             "source": "local-energy-samples", "coverage": "unavailable"}
+             "source": "local-energy-samples", "coverage": "unavailable", "current_max_a": None}
     source, charger = transaction.get("source_id"), transaction.get("charger_id")
     connector, tx_id = transaction.get("connector_id"), transaction.get("id")
     start = _when(transaction.get("started_at"))
@@ -53,6 +80,8 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
             or stop is not None and stop < start
             or scan_limit < 1 or point_limit < 2):
         return empty
+    now = datetime.now(timezone.utc)
+    current_max = None
     with sqlite3.connect(f"file:{Path(database).resolve()}?mode=ro", uri=True) as db:
         db.execute("PRAGMA query_only=ON")
         tables = {row[0] for row in db.execute(
@@ -67,6 +96,8 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
                 "WHERE source_id=? AND charger_id=? AND transaction_id=?",
                 (source, charger, tx_id),
             ).fetchone()
+        limit_clause = "" if include_current_max else " LIMIT ?"
+        limit_args = () if include_current_max else (scan_limit + 1,)
         if bounds and (type(bounds[0]) is int and type(bounds[1]) is int
                        and bounds[0] >= 0 and bounds[1] > bounds[0]):
             sample_source = "local-energy-samples"
@@ -75,13 +106,13 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
                        "AND x.sample_index=e.sample_index "
                        if "sample_enrichments" in tables else "")
             enrichment = "x.payload" if overlay else "NULL"
-            rows = db.execute(
+            cursor = db.execute(
                 f"SELECT e.event_id,e.sample_index,e.payload,{enrichment} "
                 f"FROM energy_samples e {overlay}"
                 "WHERE e.source_id=? AND e.event_id>? AND e.event_id<=? "
-                "ORDER BY e.event_id DESC,e.sample_index DESC LIMIT ?",
-                (source, bounds[0], bounds[1], scan_limit + 1),
-            ).fetchall()
+                "ORDER BY e.event_id DESC,e.sample_index DESC" + limit_clause,
+                (source, bounds[0], bounds[1], *limit_args),
+            )
         elif "collector_meter_samples" in tables:
             # Only verified per-session immutable samples. No scanning a remote
             # source or fabricating a time series from collector_latest.
@@ -91,43 +122,38 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
                        "AND x.sample_index=e.sample_index "
                        if "collector_meter_enrichments" in tables else "")
             enrichment = "x.payload" if overlay else "NULL"
-            rows = db.execute(
+            cursor = db.execute(
                 f"SELECT e.event_id,e.sample_index,e.payload,{enrichment} "
                 f"FROM collector_meter_samples e {overlay}"
                 "WHERE e.source_id=? AND e.charger_id=? AND e.connector_id=? "
                 "AND e.transaction_id=? "
-                "ORDER BY e.event_id DESC,e.sample_index DESC LIMIT ?",
-                (source, charger, connector, tx_id, scan_limit + 1),
-            ).fetchall()
+                "ORDER BY e.event_id DESC,e.sample_index DESC" + limit_clause,
+                (source, charger, connector, tx_id, *limit_args),
+            )
         else:
             return empty
+        rows = cursor.fetchmany(scan_limit + 1)
+        if include_current_max:
+            from itertools import chain
+            for row in chain(rows, cursor):
+                sample = _verified_sample(row, charger=charger, connector=connector,
+                                          tx_id=tx_id, start=start, stop=stop, now=now)
+                if sample is not None:
+                    current = _quantity(sample[0].get("current_import_a"))
+                    if current is not None and (current_max is None or current > current_max):
+                        current_max = current
     limited = len(rows) > scan_limit
     baseline = _quantity(transaction.get("meter_start_wh"))
-    now = datetime.now(timezone.utc)
     samples = {}
     # Preserve physical cursor order before time sorting or point selection.
     # A rejected/corrupt sample occupies a slot, so gaps cannot be joined.
     for source_order, (event_id, sample_index, payload, enrichment) in enumerate(reversed(rows[:scan_limit])):
-        try:
-            item = json.loads(payload)
-            if enrichment is not None:
-                verified = verified_overlay(item, payload, json.loads(enrichment))
-                if verified is not None:
-                    item = verified
-        except (ValueError, TypeError):
+        sample = _verified_sample((event_id, sample_index, payload, enrichment),
+                                  charger=charger, connector=connector, tx_id=tx_id,
+                                  start=start, stop=stop, now=now)
+        if sample is None:
             continue
-        if not isinstance(item, dict) or (
-                item.get("source_event_id") != event_id or
-                item.get("sample_index") != sample_index or
-                item.get("charger_id") != charger or
-                type(item.get("connector_id")) is not int or
-                item["connector_id"] != connector or
-                type(item.get("transaction_id")) is not int or
-                item["transaction_id"] != tx_id):
-            continue
-        at = _when(item.get("at"))
-        if at is None or at < start or at > now or (stop is not None and at > stop):
-            continue
+        item, at = sample
         meter = _quantity(item.get("energy_wh"))
         watts = _quantity(item.get("power_w"))
         # The current CSMS export/v1 contract has no verified SoC series field.
@@ -175,7 +201,7 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
         limited = True
     return {"points": ordered, "limited": limited,
             "discontinuous": discontinuous,
-            "source": sample_source, "coverage": "observed-window"}
+            "source": sample_source, "coverage": "observed-window", "current_max_a": current_max}
 
 
 def timeline_charts(points: list[dict]) -> list[dict]:
