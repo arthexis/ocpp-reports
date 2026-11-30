@@ -1227,6 +1227,7 @@ def test_rfid_history_freeze_acceptance_offline(tmp_path):
             for label, width, height, mobile in (
                 ("desktop", 1440, 900, False), ("tablet", 768, 1024, False),
                 ("phone", 390, 844, True),
+                ("small-phone", 320, 640, True),
             ):
                 for scheme in ("light", "dark"):
                     context = browser.new_context(
@@ -1263,6 +1264,25 @@ def test_rfid_history_freeze_acceptance_offline(tmp_path):
                         assert "23 cargas exitosas · 23.00 kWh · 25 sesiones" in page.locator("main section").first.inner_text()
                         chart = page.get_by_role("img", name="Energía acumulada por sesión en kWh")
                         assert chart.is_visible()
+                        # The chart must fit its container without a scroll area,
+                        # and the complete SVG (including both axis labels) must fit.
+                        fit = chart.evaluate("""e => {
+                            const p = e.parentElement;
+                            const box = e.getBoundingClientRect();
+                            const container = p.getBoundingClientRect();
+                            const labels = [...e.querySelectorAll('text')];
+                            return p.scrollWidth <= p.clientWidth + 1
+                                && getComputedStyle(p).overflowX !== 'auto'
+                                && getComputedStyle(p).overflowX !== 'scroll'
+                                && box.left >= container.left - 1
+                                && box.right <= container.right + 1
+                                && labels.every(label => {
+                                    const r = label.getBoundingClientRect();
+                                    return r.left >= box.left - 1 && r.right <= box.right + 1
+                                        && r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+                                });
+                        }""")
+                        assert fit
                         titles = chart.locator("circle title").all_text_contents()
                         assert len(titles) == 24
                         for n, title in enumerate(titles, 1):
