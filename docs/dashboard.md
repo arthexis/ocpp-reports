@@ -372,3 +372,11 @@ La vista de cargador (`/chargers/{source_id}/{charger_id}`) incluye **Descargar 
 Cada instancia en `/etc/ocpp-reports/dashboards.json` puede definir `"csv_profile": "vendor"` (por defecto para Porsche, Audi y cualquier instancia existente) o `"csv_profile": "vendor-csv"` (variante histórica ISO). Ambas usan los diez encabezados acordados: `LOCACION, CONECTOR, FECHA INICIO, FECHA FINAL, WH INICIO, WH FINAL, WH USADOS, % INICIAL, % FINAL, RAZON FINAL`. `vendor` usa fechas locales con espacio y campos `battery_start_pct/battery_stop_pct`; `vendor-csv` usa fechas ISO con offset y `soc_start/soc_end`. No se infieren porcentajes ausentes ni se reemplazan por cero.
 
 Ejemplo: una instancia Porsche puede tener `"csv_profile": "vendor"` y otra Audi `"csv_profile": "vendor-csv"` sin afectar sus filtros `source_ids`, puertos, hostname, login o zona horaria. Si no se configura, ambas usan `vendor`. La plantilla Ansible convierte el campo a `serve --csv-profile`, verifica que sea un valor conocido y mantiene la selección del lado del servidor: los parámetros de la URL **no pueden cambiar el perfil**. El CSV conserva las mismas barreras de autenticación de la vista de conectores y no expone registros de otras fuentes.
+
+## Recent event history
+
+Recent dashboard events are grouped in **global event timestamp order**, not
+by source or charger. SQLite performs grouping and page selection using
+window functions and `LIMIT/OFFSET` (10 groups per page). Events with missing
+or unparseable timestamps appear last; source and event ID break timestamp ties.
+Group details are loaded lazily from the same ordering and source allowlist.
