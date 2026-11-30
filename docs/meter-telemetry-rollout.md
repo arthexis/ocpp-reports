@@ -1,8 +1,6 @@
 # MeterValues telemetry: additive export and append-only replication
 
-This is an **operator-run rollout plan**, not authorization to touch an active
-CSMS, Collector, Forwarder, or its cursors. Tracks #218, Reports #227/#228,
-and CSMS #376. Do not run `--apply` based on a CI result alone.
+This procedure requires separate operator authorization for any live apply. Verify authenticated collector capabilities before enabling measurement replication.
 
 ## Data and provenance
 
@@ -94,5 +92,3 @@ historical OCPP replay, or SQLite UPDATE of original `energy_samples`.
 * On failure after an append, keep the journal and sample bytes immutable.
   Recover by bringing Collector and Forwarder back to a compatible version,
   not by deleting sample rows or rewinding cursors.
-* Keep #218 open until integrated staged rollout, backfill approval, source
-  isolation, restart recovery and real remote history acceptance are complete.

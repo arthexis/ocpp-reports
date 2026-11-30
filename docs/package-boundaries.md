@@ -1,6 +1,6 @@
-# Increment 3 package boundaries
+# Package boundaries
 
-Internal implementation packages are now `contracts`, `warehouse`, `replication`, and `reports`. Previous flat import paths are compatibility modules and must remain until a separate public-interface deprecation vendort.
+Internal implementation packages are now `contracts`, `warehouse`, `replication`, and `reports`. Previous flat import paths are compatibility modules and must remain until a separate public-interface deprecation audit.
 
 | Boundary | Canonical modules | Legacy aliases |
 | --- | --- | --- |
@@ -11,11 +11,11 @@ Internal implementation packages are now `contracts`, `warehouse`, `replication`
 
 The CLI, systemd entrypoints, CSMS read-only export contract, SQLite warehouse and replication schemas, and four immutable installation roles are unchanged.
 
-This PR **does not** remove legacy interfaces or merge the two distinct vendor CSV formatting behaviors. Those remain intentional compatibility surfaces until Increment 4 vendorts their callers. It also does not change the migration behavior introduced in Increment 2.
+This PR **does not** remove legacy interfaces or merge the two distinct vendor CSV formatting behaviors. Those remain intentional compatibility surfaces until Increment 4 audits their callers. It also does not change the migration behavior introduced in Increment 2.
 
 CI acceptance requires Python 3.11/3.13, role matrix (terminal/satellite/watchtower/control) and existing fixture-based report equivalence tests. New package-identity checks ensure old imports delegate to canonical implementations.
 
-## Additional canonical ownership (PR #90 follow-up)
+## Canonical ownership
 
 - `contracts.csms_export.validate_export` validates all producer pages, including those subsequently converted to Pydantic `ExportPage` models. Both file and warehouse ingestion use this entry point.
 - `warehouse.schema` creates the local evidence schema and `warehouse.collector_schema` creates remote collector tables. No collector DDL is embedded in the request handler; existing on-disk structures remain unchanged.
