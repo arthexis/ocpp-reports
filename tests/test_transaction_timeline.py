@@ -461,3 +461,62 @@ def test_soc_curve_ignores_unverified_or_disconnected_samples(tmp_path):
     # A projection alone cannot produce historical samples or a plot.
     assert timeline_charts([{"at": "2026-01-01T12:00:00+00:00",
                              "energy_kwh": None, "soc": 30}]) == []
+
+
+def test_session_current_max_covers_older_samples_and_ignores_other_evidence(tmp_path):
+    path = _db(tmp_path)
+    _bound(path)
+    _sample(path, 1, current_import_a=31.75)
+    _sample(path, 2, current_import_a=10, current_offered_a=80)
+    _sample(path, 3, current_import_a=11)
+    _sample(path, 4, current_import_a=12)
+    _sample(path, 5, current_import_a=900, transaction_id=8)
+    _sample(path, 6, current_import_a=900, connector_id=2)
+    _sample(path, 7, current_import_a=900, charger_id="other")
+    _sample(path, 8, current_import_a=900, source="b")
+    _sample(path, 9, current_import_a=900, at="2026-01-01T12:41:00Z")
+    _sample(path, 10, current_import_a=-1)
+    _sample(path, 11, current_import_a=True)
+    _sample(path, 41, current_import_a=999, at="2026-01-01T12:20:00Z")
+    series = transaction_timeline(path, _tx(), scan_limit=3, point_limit=2,
+                                  include_current_max=True)
+    assert series["current_max_a"] == 31.75
+    assert series["limited"]
+    assert len(series["points"]) <= 2
+    assert transaction_timeline(path, _tx(), scan_limit=3)["current_max_a"] is None
+    record = {k: v for k, v in _tx().items() if k != "source_id"}
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO current_transactions VALUES (?,?,?,?)",
+                   ("a", "cp", 7, json.dumps(record)))
+    client = TestClient(web.create_app(path, allowed_source_ids=("a",)))
+    html = client.get("/transactions/a/cp/7").text
+    assert html.index("<dt>Tarjeta RFID</dt>") < html.index("<dt>Corriente máx.</dt>") < html.index("<dt>Inicio</dt>")
+    assert "31.75 A</dd>" in html
+    with sqlite3.connect(path) as db:
+        db.execute("DELETE FROM energy_samples")
+    html = client.get("/transactions/a/cp/7").text
+    assert "31.75 A</dd>" not in html
+    assert "<dt>Corriente máx.</dt>" in html and "disponibles de esta sesión\">—</dd>" in html
+    _sample(path, 1, current_import_a=0)
+    assert transaction_timeline(path, _tx(), include_current_max=True)["current_max_a"] == 0
+
+
+def test_session_current_max_replicated_samples(tmp_path):
+    path = _db(tmp_path)
+    # Use a minimal collector meter table with the same identity columns.
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE collector_meter_samples (source_id TEXT, charger_id TEXT, connector_id INTEGER, transaction_id INTEGER, event_id INTEGER, sample_index INTEGER, payload TEXT)")
+        for event, source, connector, tx_id, current in [
+            (1, "a", 1, 7, 42.5), (2, "a", 1, 7, 20),
+            (3, "b", 1, 7, 999), (4, "a", 2, 7, 999),
+            (5, "a", 1, 8, 999),
+        ]:
+            payload = {"source_event_id": event, "sample_index": 0, "charger_id": "cp",
+                       "connector_id": connector, "transaction_id": tx_id,
+                       "at": "2026-01-01T12:10:00Z", "current_import_a": current}
+            db.execute("INSERT INTO collector_meter_samples VALUES (?,?,?,?,?,?,?)",
+                       (source, "cp", connector, tx_id, event, 0, json.dumps(payload)))
+    series = transaction_timeline(path, _tx(), scan_limit=1, include_current_max=True)
+    assert series["source"] == "replicated-meter-samples"
+    assert series["current_max_a"] == 42.5
+    assert len(series["points"]) == 1
