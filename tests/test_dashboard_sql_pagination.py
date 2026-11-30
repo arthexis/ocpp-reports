@@ -261,3 +261,48 @@ def test_otros_is_separate_from_literal_card_and_last_location_is_scoped(tmp_pat
     assert literal.status_code == 200 and "1 sesiones" in literal.text
     assert client.get("/rfid", params={"otros": "true", "rfid": "Otros"}).status_code == 422
     assert client.get("/rfid").status_code == 422
+
+
+def test_rfid_history_period_filters_chart_table_and_scope(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    dbpath = tmp_path / "warehouse.sqlite"
+    _seed(dbpath, local=25, remote=1)
+    today = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    with sqlite3.connect(dbpath) as db:
+        for n in range(1, 26):
+            age = 1 if n <= 21 else {22: 10, 23: 50, 24: 180, 25: 400}[n]
+            start = today - timedelta(days=age)
+            stop = start + timedelta(hours=1)
+            payload = _record(n, start=start.isoformat(), stop=stop.isoformat(), energy=1000)
+            payload["rfid"] = "period-card"
+            db.execute("UPDATE current_transactions SET payload=? WHERE transaction_id=?",
+                       (json.dumps(payload), n))
+        db.execute("UPDATE collector_latest SET payload=json_set(payload, '$.rfid', 'remote-only', '$.started_at', ?, '$.stopped_at', ?)",
+                   (today.isoformat(), (today + timedelta(hours=1)).isoformat()))
+    client = TestClient(create_app(dbpath, allowed_source_ids=("local",), timezones=("UTC",)))
+    for period, count in (("week", 21), ("month", 22), ("quarter", 23), ("year", 24), ("all", 25)):
+        response = client.get("/rfid", params={"rfid": "period-card", "tz": "UTC", "period": period})
+        assert response.status_code == 200
+        assert f"{count} cargas exitosas · {count:.2f} kWh · {count} sesiones" in response.text
+        assert response.text.count("<circle ") == count
+        assert f'value="{period}" selected' in response.text
+        assert 'id="rfid-period"' in response.text
+        assert "Cada punto suma" not in response.text
+        assert "cp-remote" not in response.text
+    second = client.get("/rfid", params={"rfid": "period-card", "tz": "UTC", "period": "week", "page": 2})
+    assert second.status_code == 200
+    assert "Página 2 de 2" in second.text
+    assert second.text.count("<circle ") == 21
+    assert "period=week" in second.text
+    assert client.get("/rfid", params={"rfid": "remote-only", "period": "week"}).status_code == 404
+    assert client.get("/rfid", params={"rfid": "period-card", "period": "invalid"}).status_code == 422
+    with sqlite3.connect(dbpath) as db:
+        db.execute("UPDATE current_transactions SET payload=json_set(payload,'$.rfid','old-card') WHERE transaction_id=25")
+    empty = client.get("/rfid", params={"rfid": "old-card", "period": "week"})
+    assert empty.status_code == 200
+    assert "0 sesiones" in empty.text
+    assert "Sin sesiones en este período." in empty.text
+    assert 'id="rfid-period"' in empty.text
+    assert "<circle " not in empty.text
+    assert client.get("/rfid", params={"rfid": "old-card", "period": "all"}).status_code == 200
