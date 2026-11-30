@@ -1229,7 +1229,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 if all(k != "tz" or v in zones for k, v in values):
                     back_href = "/?" + urlencode(values) + "#transactions"
         try:
-            timeline = transaction_timeline(warehouse, transaction)
+            timeline = transaction_timeline(warehouse, transaction, include_current_max=True)
         except (OSError, sqlite3.Error) as exc:
             raise HTTPException(503, "Timeline warehouse unavailable") from exc
         # The latest independently verified OCPP SoC sample can populate the
