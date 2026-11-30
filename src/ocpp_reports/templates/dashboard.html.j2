@@ -261,6 +261,14 @@ header{align-items:start;gap:.65rem}
   .connectors-panel th:nth-child(5){width:14%}
   .connectors-panel th:nth-child(6){width:21%}
 }
+/* Keep access history on desktop/tablet; compact these summaries on phones. */
+@media(max-width:520px){
+  #rfid-cards th:nth-child(4),#rfid-cards td:nth-child(4),
+  #dashboard-users th:last-child,#dashboard-users td:last-child:not([colspan]){display:none}
+  #rfid-cards table,#dashboard-users table{width:100%;table-layout:auto;min-width:0}
+  #rfid-cards th,#rfid-cards td,#dashboard-users th,#dashboard-users td{padding:.5rem .3rem;white-space:normal;overflow-wrap:anywhere}
+  #rfid-cards td.numeric{white-space:nowrap}
+}
 {% include "table_panel.css.j2" %}
 {% include "page_geometry.css.j2" %}
 </style></head><body>
@@ -343,14 +351,14 @@ header{align-items:start;gap:.65rem}
 {% if is_admin | default(true) %}
 {% if login_enabled and is_admin %}
 <section class="users-panel" id="dashboard-users" aria-labelledby="dashboard-users-heading">
-<div class="table-panel-heading"><div class="panel-heading"><h2 id="dashboard-users-heading">Usuarios con acceso</h2>{{ panel_help('Usuarios con acceso', 'Cuentas autorizadas, permisos y último acceso registrado. Una cuenta activa puede iniciar sesión; no implica que esté conectada ahora. Administrar permite gestionar las cuentas según tus permisos.') }}</div><div class="table-panel-actions"><a href="/accounts">Administrar</a></div></div>
+<div class="table-panel-heading"><div class="panel-heading"><h2 id="dashboard-users-heading">Usuarios con acceso</h2>{{ panel_help('Usuarios con acceso', 'Cuentas activas autorizadas, permisos y último acceso registrado. Una cuenta activa puede iniciar sesión; no implica que esté conectada ahora. Administrar permite gestionar las cuentas según tus permisos.') }}</div><div class="table-panel-actions"><a href="/accounts">Administrar</a></div></div>
 <div class="scroll" tabindex="0" role="region" aria-label="Usuarios autorizados para este dashboard">
-<table><thead><tr><th>Usuario</th>{% if is_central_admin %}<th>Dashboard</th>{% endif %}<th>Permisos</th><th>Último acceso</th><th>Cuenta</th></tr></thead>
+<table><thead><tr><th>Usuario</th>{% if is_central_admin %}<th>Dashboard</th>{% endif %}<th>Permisos</th><th>Último acceso</th></tr></thead>
 <tbody>{% for account in dashboard_accounts %}
 <tr><td>{{ account.user_id }}</td>{% if is_central_admin %}<td>{{ account.tenant_id }}</td>{% endif %}<td>{{ account.role }}</td>
 <td>{{ account.last_login_at|display_date(timezone) if account.last_login_at else 'Sin registro' }}</td>
-<td>{{ 'Activa' if account.active else 'Deshabilitada' }}</td></tr>
-{% else %}<tr><td class="empty" colspan="{{ 5 if is_central_admin else 4 }}">Sin usuarios registrados</td></tr>{% endfor %}</tbody>
+</tr>
+{% else %}<tr><td class="empty" colspan="{{ 4 if is_central_admin else 3 }}">Sin usuarios activos</td></tr>{% endfor %}</tbody>
 </table></div></section>
 {% endif %}
 {% endif %}</div></main>
