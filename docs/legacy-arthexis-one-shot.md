@@ -51,5 +51,5 @@ If **only the central Collector** is rebuilt, rerunning the importer does not re
 ## Tests
 
 ```bash
-python -m pytest tests/test_import_legacy_arthexis.py -q
+python -m pytest tests/maintenance/test_import_legacy_arthexis.py -q
 ```

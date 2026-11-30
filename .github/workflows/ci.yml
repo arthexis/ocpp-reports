@@ -65,7 +65,7 @@ jobs:
       - name: Browser acceptance against intercepted synthetic HTTP only
         env:
           OCPP_BROWSER_ARTIFACT_DIR: browser-evidence
-        run: python -m pytest tests/test_active_session_browser.py -v
+        run: python -m pytest tests/dashboard/test_active_session_browser.py -v
       - name: Retain synthetic screenshot evidence
         if: always()
         uses: actions/upload-artifact@v4

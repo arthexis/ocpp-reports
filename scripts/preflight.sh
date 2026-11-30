@@ -38,7 +38,7 @@ step "Python compilation"
 python3 -m compileall -q src tests scripts
 
 step "Template-rendering regression tests (Ansible trim_blocks)"
-python3 -m pytest -q tests/test_dashboard_service_template.py
+python3 -m pytest -q tests/deployment/test_dashboard_service_template.py
 
 step "Ansible playbook syntax"
 ansible-playbook -i localhost, ansible/playbook.yml --syntax-check
