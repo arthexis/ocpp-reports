@@ -729,7 +729,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         account_db = getattr(request.app.state, "dashboard_login_db", None)
         account_tenant = getattr(request.app.state, "dashboard_login_tenant", None)
         dashboard_accounts = (
-            dashboard_account_directory(account_db, tenant=account_tenant)
+            dashboard_account_directory(account_db, tenant=account_tenant, active_only=True)
             if principal is not None and is_admin and account_db and account_tenant
             else []
         )
