@@ -1128,7 +1128,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
 
     @app.get("/rfid", response_class=HTMLResponse)
     def rfid_page(request: Request, rfid: str | None = Query(None, min_length=1),
-                  otros: bool = False, tz: str | None = None, page: int = Query(1, ge=1)):
+                  otros: bool = False, tz: str | None = None, page: int = Query(1, ge=1),
+                  period: str = Query("all", pattern="^(week|month|quarter|year|all)$")):
         selected_zone = tz or zones[0]
         if selected_zone not in zones:
             raise HTTPException(422, "Unsupported dashboard timezone")
@@ -1136,6 +1137,12 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             raise HTTPException(422, "Select RFID or Otros")
         if rfid is not None and not rfid.strip():
             raise HTTPException(404, "Card not found")
+        from datetime import datetime, timedelta
+        from zoneinfo import ZoneInfo
+        days = {"week": 7, "month": 30, "quarter": 90, "year": 365}
+        today = datetime.now(ZoneInfo(selected_zone)).date()
+        date_from = (today - timedelta(days=days[period] - 1)).isoformat() if period != "all" else ""
+        date_to = today.isoformat() if period != "all" else ""
         try:
             with sqlite3.connect(warehouse.resolve().as_uri() + "?mode=ro", uri=True) as db:
                 db.row_factory = sqlite3.Row
@@ -1143,12 +1150,21 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 result = query_transaction_page(
                     db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
-                    term="", status="", location="", date_from="", date_to="", zone=selected_zone,
+                    term="", status="", location="", date_from=date_from, date_to=date_to, zone=selected_zone,
                     view="all", page=page, rfid=rfid, card_history=True, others=otros,
                 )
+                # A known card with no recent sessions is an empty period,
+                # not a missing card. Check existence in the identical scope.
+                known = bool(result["total"])
+                if not known and period != "all":
+                    known = bool(query_transaction_page(
+                        db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
+                        term="", status="", location="", date_from="", date_to="", zone=selected_zone,
+                        view="all", page=1, rfid=rfid, others=otros,
+                    )["total"])
         except (OSError, sqlite3.Error, ValueError) as exc:
             raise HTTPException(503, "Warehouse unavailable") from exc
-        if not result["total"]:
+        if not known:
             raise HTTPException(404, "Card not found")
         points = result["card_points"]
         cumulative_kwh = 0.0
@@ -1166,7 +1182,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         return templates.TemplateResponse(request, "rfid_detail.html.j2", {
             "title": title, "brand_image_url": brand_image_url, "rfid": rfid, "otros": otros,
             "timezone": selected_zone, "result": result, "points": points, "peak": peak,
-            "energy_kwh": cumulative_kwh,
+            "energy_kwh": cumulative_kwh, "period": period,
         }, headers={"Cache-Control": "no-store"})
 
     @app.get("/transactions/{source_id}/{charger_id}/{transaction_id}", response_class=HTMLResponse)
