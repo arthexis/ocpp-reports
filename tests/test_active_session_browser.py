@@ -1128,7 +1128,7 @@ def test_rfid_history_table_matches_dashboard_and_links_offline(tmp_path):
     with playwright.sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
         try:
-            for width in (390, 1440):
+            for width in (390, 520, 521, 768, 1100, 1101, 1440):
                 for scheme in ("light", "dark"):
                     context = browser.new_context(viewport={"width": width, "height": 844}, color_scheme=scheme)
                     page = context.new_page()
@@ -1141,14 +1141,30 @@ def test_rfid_history_table_matches_dashboard_and_links_offline(tmp_path):
                     assert page.locator("table th").first.evaluate(colors) == header
                     assert page.locator("table td .status").first.evaluate(colors) == badge
                     assert page.locator("table td .status--active").count() == 1
-                    assert page.get_by_role("link", name="Ver cargador cp", exact=True).get_attribute("href").startswith("/chargers/a/cp?tz=")
-                    assert page.get_by_role("link", name="Ver conector 1 del cargador cp", exact=True).get_attribute("href").startswith("/connectors/a/cp/1?tz=")
+                    table = page.locator(".rfid-sessions table")
+                    expected = (["ID", "Fin", "Duración", "Energía (kWh)"] if width <= 520 else
+                                ["Ubicación", "Cargador", "Conector", "ID", "Estado", "Fin", "Duración", "Energía (kWh)"] if width <= 1100 else
+                                ["Ubicación", "Cargador", "Conector", "ID", "Estado", "Inicio", "Fin", "Duración", "Energía (kWh)"])
+                    assert table.locator("th:visible").all_inner_texts() == expected
+                    assert table.locator("tbody tr").first.locator("td:visible").count() == len(expected)
+                    charger = table.locator('a[href^="/chargers/a/cp?"]')
+                    connector = table.locator('a[href^="/connectors/a/cp/1?"]')
+                    assert charger.count() == connector.count() == 1
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
-                    page.get_by_role("link", name="Ver cargador cp", exact=True).click()
-                    assert urlsplit(page.url).path == "/chargers/a/cp"
-                    page.go_back(wait_until="load")
-                    page.get_by_role("link", name="Ver conector 1 del cargador cp", exact=True).click()
-                    assert urlsplit(page.url).path == "/connectors/a/cp/1"
+                    if width <= 520:
+                        assert not charger.is_visible() and not connector.is_visible()
+                        assert table.evaluate("(e) => e.scrollWidth <= e.parentElement.clientWidth + 2")
+                        session = table.locator('a[href^="/transactions/a/cp/7?"]')
+                        assert session.is_visible()
+                        session.click()
+                        assert urlsplit(page.url).path == "/transactions/a/cp/7"
+                    else:
+                        assert charger.is_visible() and connector.is_visible()
+                        charger.click()
+                        assert urlsplit(page.url).path == "/chargers/a/cp"
+                        page.go_back(wait_until="load")
+                        connector.click()
+                        assert urlsplit(page.url).path == "/connectors/a/cp/1"
                     context.close()
         finally:
             browser.close()
