@@ -7,8 +7,18 @@ This procedure requires separate operator authorization for any live apply. Veri
 * Source: timestamped OCPP 1.6J `MeterValues` only; supported channels are
   `SoC` (%), `Voltage` (V), `Current.Import` (A),
   `Current.Offered` (A), and `Temperature` (Celsius).
-* Power is only `Power.Active.Import` with an approved unit. Never calculate
-  kW from V×A without phase/AC/DC evidence. Never label EVSE temperature as
+* Stored power is only `Power.Active.Import` with an approved unit. Reports
+  always displays the power column; reported power takes precedence. For an
+  explicitly operator-attested DC connector only, the read-time transaction
+  table may calculate kW from scalar voltage and imported current in the same
+  verified sample (never offered current or explicit phase channels). Calculated
+  values and maxima are labeled separately and never persisted as measured
+  power. Configure exact physical connector identities in the host-owned
+  `/etc/ocpp-reports/dc-connectors.json` list, e.g.
+  `[{"source_id":"source-a","charger_id":"cp-1","connector_id":1}]`.
+  A missing file means no DC fallback; invalid configuration is rejected.
+  Restart dashboard processes after updating the inventory.
+  Never label EVSE temperature as
   battery temperature. Do not infer unreported channels, phases or timestamps.
 * Each base sample is immutable and scoped by source, OCPP event ID, sample
   index, charger, connector, and transaction.
