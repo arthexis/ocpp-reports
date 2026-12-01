@@ -44,9 +44,12 @@ No process writes to CSMS SQLite, reconstructs OCPP events, or changes charger s
 
 The existing Collector HTTPS host also accepts an upload-only capability for a
 known charger. This is separate from satellite archive forwarding and the
-operator download host. A CSMS operator with access to the existing protected
-Reports forwarder configuration requests a reservation before sending
-GetDiagnostics. The Collector verifies the source bearer, rejects held or
+operator download host. A CSMS operator invokes the private pipe-only Reports capability helper
+before sending GetDiagnostics. The helper uses the existing protected
+forwarder configuration under the authorized Reports identity; CSMS does not
+read the permanent source token. An operator without direct access may use
+its existing noninteractive sudo authorization as ocpp-reports; no ACL or
+new credential is installed. The Collector verifies the source bearer, rejects held or
 unknown sources/chargers, and binds the request to the source and CP on the
 server. Duplicate CP IDs at different sites remain independent.
 

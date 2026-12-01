@@ -647,6 +647,13 @@ if __name__ == "__main__":
 diagnose_app = typer.Typer(help="Manage centralized diagnostic archives.", no_args_is_help=True)
 app.add_typer(diagnose_app, name="diagnose")
 
+@diagnose_app.command("capability", hidden=True)
+def diagnostic_capability_helper():
+    """Private pipe protocol for the authorized CSMS operator."""
+    from .diagnostic_client import run
+    raise typer.Exit(run())
+
+
 def _resolve_diagnostic_cp(cp: str | None, root: Path) -> str:
     """Infer only an unambiguous charger, from Reports inventory or local CSMS records."""
     if cp:
