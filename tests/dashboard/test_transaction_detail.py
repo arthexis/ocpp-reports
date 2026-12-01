@@ -44,6 +44,8 @@ def test_live_transaction_detail_uses_exact_identity_and_live_age(tmp_path):
     client = TestClient(web.create_app(path, allowed_source_ids=("a",)))
     page = client.get("/transactions/a/cp/7")
     assert page.status_code == 200
+    assert 'href="/?tz=UTC#transactions">← Dashboard</a>' in page.text
+    assert "Volver al dashboard" not in page.text
     assert "34.75 kWh" in page.text
     assert 'title="Estimada · medición reciente"' in page.text
     assert 'class="note">Estimada' not in page.text
