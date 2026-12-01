@@ -1,4 +1,4 @@
-# customer Watchtower + source-b satellite validation
+# Multi-source deployment validation
 
 This deployment joins the Watchtower's locally managed vendor charger and the
 customer-ev charger managed by source-b in one **read-only dashboard**. The two
@@ -44,7 +44,7 @@ CSMS instances stay independent. Collector traffic uses
 - Record the replication cursor and last observations; ensure no data
   modifications or downtime in either CSMS.
 
-**Scope note:** this increment unifies the dashboard snapshot (connector
+**Scope note:** this configuration provides the dashboard snapshot (connector
 state, recent transactions and events). Legacy `run/generate` reporting
 still reads the local ingestion transaction projection; consolidated
 historical CSV/email aggregation needs a separate contract and validation.

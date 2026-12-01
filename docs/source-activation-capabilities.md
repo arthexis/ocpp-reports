@@ -1,4 +1,4 @@
-# Source identity activation — capability and maintenance guide (#105)
+# Source identity activation — capability and maintenance guide
 
 This is an explicit operator maintenance action, not part of normal deploy or restart.
 

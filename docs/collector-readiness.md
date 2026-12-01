@@ -1,4 +1,4 @@
-# Authenticated collector readiness (#108)
+# Authenticated collector readiness
 
 Before first forwarding or any source identity cutover, update the existing Watchtower `collector.toml`, apply the collector's configured reload/restart during a coordinated window, and verify the *running* collector from the satellite:
 

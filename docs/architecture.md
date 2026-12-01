@@ -1,21 +1,9 @@
-# Reporting architecture and contract gates
+# Reporting architecture
 
-## Ownership
-CSMS owns OCPP communication, transactions, evidence and control. Reports reads **versioned export files** only; it must never write into CSMS storage, import CSMS private modules, or execute CSMS CLI commands.
+CSMS owns OCPP communication and source evidence. Reports owns its warehouse, ingestion and replication cursors, projections, presentation and optional outbox. Reports never writes CSMS evidence or sends charger commands. Local ingestion uses the supported read-only export producer; offline ingestion consumes versioned JSON pages.
 
-## Dependency policy
-- Pydantic 2: typed validation and JSON schema for reports-owned metadata. **Do not model assumed CSMS fields.**
-- Typer: command entry point and argument validation.
-- Jinja2: optional HTML/text presentation; templates are packaged now, rendering arrives in B3.
-- Python standard library: JSON, CSV, zoneinfo, SQLite, SMTP/email and filesystem primitives.
-- pytest/pytest-cov: development-only.
-- systemd timers: deployment-time scheduling, never an embedded scheduler.
+Keep source, charger, connector and transaction identities distinct. Reporting periods are timezone-aware and half-open. Event, receipt, import and generation times differ. Unknown measurements remain null; nominal ratings and session endpoints are not substitute measurements. Report revisions derive from evidence and configuration; delivery also distinguishes recipient and channel.
 
-## Export reconnaissance (B0a, not yet completed)
-Inspect the *real* CSMS export producer and sanitized samples, then record actual field names, identifiers, types, timestamps, units, nullability and version. The string `ocpp-csms/transactions/v1` is only a candidate. Do not implement the B2 adapter until verified fixtures and producer compatibility decisions are recorded.
+Managed installation supports supervised ingest, forwarding, collector and dashboard processes according to role. Dashboard and native API enforce source and tenant authorization. External systemd timers support scheduled reports.
 
-## Time and identity (B0c design)
-Reporting periods are timezone-aware, half-open [since, until). Keep source event time, imported-at and generated-at separately. An arrival or correction after a report was generated must produce a traceable revision rather than silently replacing an already-delivered artifact. A logical report identity comprises type, scope, timezone, period and relevant configuration; revision identity derives from evidence/configuration fingerprints. Delivery idempotency must additionally distinguish recipient and channel.
-
-## Execution and delivery
-Commands are one-shot; `generate` intentionally exits nonzero until B2 exists, and never pretends to have generated an output. Use systemd timers to schedule, SQLite to persist reports-owned outbox state, and standard-library SMTP for optional delivery in B4. No background worker, no network required for local reporting.
+See [export contract](csms-export-v1.md), [installation](installation.md), [replication](replication-freshness.md), [recovery](collector-maintenance.md) and [package boundaries](package-boundaries.md).

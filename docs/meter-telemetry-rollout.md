@@ -1,8 +1,6 @@
-# MeterValues telemetry: additive export and append-only replication
+# Measurement history and replication
 
-This is an **operator-run rollout plan**, not authorization to touch an active
-CSMS, Collector, Forwarder, or its cursors. Tracks #218, Reports #227/#228,
-and CSMS #376. Do not run `--apply` based on a CI result alone.
+This procedure requires separate operator authorization for any live apply. Verify authenticated collector capabilities before enabling measurement replication.
 
 ## Data and provenance
 
@@ -94,5 +92,7 @@ historical OCPP replay, or SQLite UPDATE of original `energy_samples`.
 * On failure after an append, keep the journal and sample bytes immutable.
   Recover by bringing Collector and Forwarder back to a compatible version,
   not by deleting sample rows or rewinding cursors.
-* Keep #218 open until integrated staged rollout, backfill approval, source
-  isolation, restart recovery and real remote history acceptance are complete.
+
+## Reading transaction timelines
+
+Local immutable samples and accepted collector sample/enrichment records are the source of measured series. A collector without history cannot reconstruct it from latest projections. Session-level SoC endpoints do not establish a SoC series. Scope samples to the exact source, charger, connector and transaction. Incomplete coverage, missing provenance and counter resets must remain visible as missing or discontinuous data. Never fabricate points or substitute nominal values.
