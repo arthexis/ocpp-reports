@@ -58,7 +58,7 @@ Customer B entries):
 ```
 
 The first `timezones` entry sets the default for this dashboard. The
-Watchtower's existing admin inventory must be updated separately after merging;
+The existing admin inventory must be updated explicitly;
 a code deployment alone does not modify its persistent `dashboards.json`.
 
 The literal `"*"` is an explicit **all-sources** scope. The dashboard runs

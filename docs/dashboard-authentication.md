@@ -10,8 +10,9 @@ hiding controls in the template is not a security boundary.
 | --- | --- | --- |
 | Dashboard and snapshot | Read | Read (internal events and sources redacted) |
 | Transaction details | Read | Read |
-| Event group API | Read | Denied |
-| Account administration | Local CLI | Denied |
+| Global event group API | Read | Denied |
+| Charger-scoped event group API | Read | Read with connector permission |
+| Account administration | Local CLI; web within current tenant | Denied |
 | Owned charging sessions (`user` role) | Future | Future |
 
 Authorization requires both the requested permission and the configured tenant.
@@ -24,12 +25,12 @@ The `user` role is not yet exposed through dashboard routes.
 Use a dedicated writable SQLite database with private filesystem permissions:
 
 ```sh
-ocpp-reports dashboard-accounts init --database /private/path/dashboard-auth.sqlite
-ocpp-reports dashboard-accounts create --database /private/path/dashboard-auth.sqlite --username admin-a --tenant tenant-a --role admin
-ocpp-reports dashboard-accounts create --database /private/path/dashboard-auth.sqlite --username operator-a --tenant tenant-a --role operator
-ocpp-reports dashboard-accounts list --database /private/path/dashboard-auth.sqlite --tenant tenant-a
-ocpp-reports dashboard-accounts update --database /private/path/dashboard-auth.sqlite --username operator-a --disable
-ocpp-reports dashboard-accounts update --database /private/path/dashboard-auth.sqlite --username operator-a --enable --reset-password
+ocpp-reports accounts init --database /private/path/dashboard-auth.sqlite
+ocpp-reports accounts create --database /private/path/dashboard-auth.sqlite --username admin-a --tenant tenant-a --role admin
+ocpp-reports accounts create --database /private/path/dashboard-auth.sqlite --username operator-a --tenant tenant-a --role operator
+ocpp-reports accounts list --database /private/path/dashboard-auth.sqlite --tenant tenant-a
+ocpp-reports accounts update --database /private/path/dashboard-auth.sqlite --username operator-a --disable
+ocpp-reports accounts update --database /private/path/dashboard-auth.sqlite --username operator-a --enable --reset-password
 ```
 
 Password prompts do not accept password command-line flags. Account updates revoke
@@ -71,7 +72,6 @@ Before replacing Basic Auth for a dashboard:
 4. Provision at least one working administrator, verify login and recovery,
    and confirm that account deactivation and role changes revoke sessions.
 5. Verify an administrator can recover access through the local account CLI.
-6. Finish the WebAuthn/passkey implementation separately before advertising
-   passkey support.
+6. Do not advertise passkey support without separately verified implementation.
 
 Public QR pages and customer account self-service are out of scope.

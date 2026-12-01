@@ -11,7 +11,7 @@ Internal implementation packages are now `contracts`, `warehouse`, `replication`
 
 The CLI, systemd entrypoints, CSMS read-only export contract, SQLite warehouse and replication schemas, and four immutable installation roles are unchanged.
 
-This PR **does not** remove legacy interfaces or merge the two distinct vendor CSV formatting behaviors. Those remain intentional compatibility surfaces until Increment 4 audits their callers. It also does not change the migration behavior introduced in Increment 2.
+The legacy interfaces, distinct vendor CSV formatting behaviors and explicit migration controls remain supported compatibility surfaces.
 
 CI acceptance requires Python 3.11/3.13, role matrix (terminal/satellite/watchtower/control) and existing fixture-based report equivalence tests. New package-identity checks ensure old imports delegate to canonical implementations.
 
@@ -23,4 +23,16 @@ CI acceptance requires Python 3.11/3.13, role matrix (terminal/satellite/watchto
 - `reports.builder.build_report_from_database` validates via `validation.validate_summary` rather than invoking the CSV renderer as a side effect.
 - `test_canonical_architecture.py` checks package boundaries and schema idempotency alongside prior legacy import-identity regression tests.
 
-The refactor does not yet remove the distinct legacy vendor CSV layouts, rename public commands or apply a production source-ID migration.
+Preserve these interfaces and recovery contracts.
+
+## Compatibility and recovery safeguards
+
+| Candidate | Decision | Evidence / reason |
+| --- | --- | --- |
+| vendor CSV `profiles.render_vendor_csv` vs `reports.csv_profiles.render_vendor` | Consolidate formatting primitives, retain both interfaces | Both are reachable from `reports.builder.render`; ISO vs local-space timestamps and different SOC keys represent distinct supported output contracts. Golden tests enforce exact output. |
+| Flat module wrappers from Increment 3 | Retain | Existing public imports and script/tests reference them. Do not remove until cross-repository caller audit. |
+| Historical `generate` vs `run` CLI | Retain | Distinct historical-file and warehouse workflows. Deleting one changes documented usage. |
+| Historical SQLite schemas and source conversion tool | Retain | Required for audit/rollback ; no deletion or automatic cutover. |
+| Warehouse/collector replication schema and triggers | Retain | Durable event, transaction and cursor contracts; not tombstones. |
+| Role-specific Ansible/systemd configuration | Retain | Four deployment roles remain supported and should not be changed during code cleanup. |
+| Duplicated vendor CSV header, writer setup, timezone conversion | Consolidated | Moved into `reports.vendor_common`; no public output or CLI change. |

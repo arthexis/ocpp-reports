@@ -1,3 +1,5 @@
+# Replication freshness and connector status provenance
+
 ## Charger power: measured versus nominal
 
 The **Potencia** cell is a connector snapshot, not transaction energy.
@@ -24,7 +26,7 @@ Connector 0 describes the shared station capability, not an
 independent charging connector: inherited ratings must not be summed
 to estimate station power. Existing source allowlists still apply.
 
-# Replication freshness and connector status provenance (#111)
+## Independent clocks
 
 There are separate clocks. `sources.last_ingested_at` is **local ingest time**. `collector_receipts.received_at` is when a **new replication sequence** was accepted by the collector. A replay or no-op must not advance this value. `connector_state.observed_at` is the producer snapshot export time and can advance even if the charger remains faulted. `status_observed_at` is the original CSMS StatusNotification receipt, never inferred from exported_at, a Heartbeat, or a collector acknowledgement.
 
@@ -118,7 +120,7 @@ human-readable text. The SQLite column and dashboard/API field remain named
 `location` for compatibility; only the operator CLI uses `--name`.
 
 
-## Dashboard layout, filtering and instance timezones (#114)
+## Dashboard layout, filtering and instance timezones
 
 The dashboard exposes a single **Filtrar** search field for source ID,
 charger ID, collector-owned location label and connector status / transaction
@@ -206,7 +208,7 @@ transaction with actual SoC samples; missing SoC is expected for chargers
 which do not report it.
 
 
-## Historical transaction SoC refresh (issue #124)
+## Historical transaction SoC refresh
 
 After upgrading CSMS, an old Reports transaction projection may still have
 `soc_start` or `soc_end` null even when the historical MeterValues contain

@@ -1,4 +1,4 @@
-# Increment 2 — data-integrity cutover checklist
+# Coordinated source migration and recovery
 
 The `source_migration` utility creates **candidate copies only**. It never updates installed CSMS, Reports, or Forwarder databases. Do not use it during live ingestion: establish a maintenance window, stop CSMS/Reports ingestion and forwarding, and checkpoint WAL state before copying.
 
@@ -9,7 +9,7 @@ The `source_migration` utility creates **candidate copies only**. It never updat
 5. **Explicit operator authorization required for a real cutover.** Production replacement is not performed by the utility. Coordinate transactional replacement, rollback snapshots, matching configuration, and collector/CSMS acceptance with the local agent; all services stay stopped until verified.
 6. Restart under operator supervision, verify no replay gaps or duplicate transactions, then verify collector and Reports report generation. Roll back all affected files/configuration together on mismatch. Never silently migrate or delete historical CSMS schemas on an ordinary deploy.
 
-## Offline collector synchronization preflight (#79)
+## Offline collector synchronization preflight
 
 Stop producers, drain pending replication, then stop consumers and capture
 coordinated SQLite backup snapshots of all four databases, including the central

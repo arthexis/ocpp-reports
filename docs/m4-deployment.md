@@ -1,4 +1,4 @@
-# M4 deployment profiles
+# Deployment profiles
 
 The role is selected on the first install and cannot change without uninstalling.
 `./deploy.sh` defaults to `--terminal` on first install, and uses the
