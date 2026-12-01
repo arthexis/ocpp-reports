@@ -276,7 +276,7 @@ def test_offline_chromium_mobile_and_desktop(tmp_path):
                 tx, stale_connector = _data()
                 stale_connector["power_observed_at"] = _now(-500)
                 _replace(db_path, connector=stale_connector)
-                page.locator("header a").focus()
+                page.locator(".detail-header-primary > .back-link").focus()
                 page.evaluate("window.scrollTo(0, Math.min(150, document.body.scrollHeight))")
                 before_scroll = page.evaluate("window.scrollY")
                 before_requests = counts["GET"]
