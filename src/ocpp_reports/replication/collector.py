@@ -299,4 +299,6 @@ def create_collector(database: str | Path, credentials: dict[str, str]) -> FastA
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
+    from ..diagnostic_http import install_routes
+    install_routes(app, warehouse, credentials)
     return app

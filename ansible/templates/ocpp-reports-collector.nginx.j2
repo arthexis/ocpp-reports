@@ -37,6 +37,34 @@ server {
         proxy_read_timeout 180s;
         proxy_send_timeout 180s;
     }
+    location = /api/diagnostics/requests {
+        limit_except POST { deny all; }
+        client_max_body_size 4k;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_set_header Authorization $http_authorization;
+        add_header Cache-Control "no-store" always;
+    }
+    location ^~ /api/diagnostics/requests/ {
+        limit_except GET DELETE { deny all; }
+        client_max_body_size 1k;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_set_header Authorization $http_authorization;
+        add_header Cache-Control "no-store" always;
+    }
+    location ^~ /api/diagnostics/uploads/ {
+        limit_except POST PUT { deny all; }
+        access_log off;
+        error_log /dev/null crit;
+        client_max_body_size 100m;
+        client_body_timeout 120s;
+        proxy_http_version 1.1;
+        proxy_request_buffering off;
+        proxy_read_timeout 240s;
+        proxy_send_timeout 240s;
+        proxy_pass http://127.0.0.1:8081;
+        proxy_set_header Authorization "";
+        add_header Cache-Control "no-store" always;
+    }
     location / { return 404; }
 }
 server {

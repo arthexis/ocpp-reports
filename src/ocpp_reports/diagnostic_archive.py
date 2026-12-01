@@ -39,12 +39,12 @@ def connection(root: Path) -> sqlite3.Connection:
     return db
 
 
-def store(root: Path, source: str, cp: str, name: str, stream, *, maximum: int = 100 * 1024 * 1024, received_at: str | None = None) -> dict:
+def store(root: Path, source: str, cp: str, name: str, stream, *, maximum: int = 100 * 1024 * 1024, received_at: str | None = None, commit_hook=None) -> dict:
     validate(source, cp)
     if not isinstance(name, str) or not name or len(name) > 255:
         raise ValueError("Invalid diagnostic filename")
     root.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".incoming-", dir=root)
+    fd, tmp = tempfile.mkstemp(prefix=".direct-" if commit_hook else ".incoming-", dir=root)
     size, sha = 0, hashlib.sha256()
     try:
         with os.fdopen(fd, "wb") as target:
@@ -59,13 +59,32 @@ def store(root: Path, source: str, cp: str, name: str, stream, *, maximum: int =
         digest = sha.hexdigest()
         dest = root / source / cp / (digest + ".bin")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.exists():
+        receipt = {"source_id": source, "cp": cp, "sha256": digest, "bytes": size}
+        # Preserve the established forwarder publication path.
+        if not commit_hook and not dest.exists():
             os.replace(tmp, dest)
         with connection(root) as db:
+            if commit_hook:
+                db.execute("BEGIN IMMEDIATE")
+                commit_hook(db, receipt)
+                try:
+                    os.link(tmp, dest)
+                except FileExistsError:
+                    if dest.is_symlink() or not dest.is_file() or dest.stat().st_size != size:
+                        raise ValueError("Existing archive conflicts with digest")
+                    with dest.open("rb") as existing:
+                        if hashlib.file_digest(existing, "sha256").hexdigest() != digest:
+                            raise ValueError("Existing archive conflicts with digest")
+                for folder in (dest.parent, dest.parent.parent, root):
+                    fd_dir = os.open(folder, os.O_DIRECTORY)
+                    try:
+                        os.fsync(fd_dir)
+                    finally:
+                        os.close(fd_dir)
             db.execute("INSERT OR IGNORE INTO diagnostics VALUES (?,?,?,?,?,?)",
                        (source, cp, digest, size, name,
                         received_at or datetime.now(timezone.utc).isoformat()))
-        return {"source_id": source, "cp": cp, "sha256": digest, "bytes": size}
+        return receipt
     finally:
         Path(tmp).unlink(missing_ok=True)
 
