@@ -58,8 +58,33 @@ def _verified_sample(row, *, charger, connector, tx_id, start, stop, now):
     return item, at
 
 
+def _power(item, *, dc_verified: bool):
+    """Prefer direct OCPP power; derive only from an attested DC outlet."""
+    watts = _quantity(item.get("power_w"))
+    if watts is not None:
+        return watts / 1000, "reported"
+    if dc_verified:
+        voltage = _quantity(item.get("voltage_v"))
+        current = _quantity(item.get("current_import_a"))
+        if voltage is not None and current is not None:
+            # Scalar channels must not be mixed with explicit phase channels.
+            channels = item.get("meter_channels", [])
+            if not isinstance(channels, list) or any(
+                not isinstance(channel, dict) or
+                (channel.get("measurand") in ("Voltage", "Current.Import")
+                 and channel.get("phase") is not None)
+                for channel in channels
+            ):
+                return None, None
+            result = voltage * current / 1000
+            if math.isfinite(result):
+                return result, "calculated-dc"
+    return None, None
+
+
 def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit: int = 2048,
-                         point_limit: int = 120, include_current_max: bool = False) -> dict:
+                         point_limit: int = 120, include_current_max: bool = False,
+                         dc_verified: bool = False) -> dict:
     """Fetch no more than scan_limit+1 indexed samples in a proven event window.
 
     A missing local cursor window is *not* permission to scan the whole source.
@@ -68,7 +93,8 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
     window, without expanding the bounded graph or storing all samples.
     """
     empty = {"points": [], "limited": False, "discontinuous": False,
-             "source": "local-energy-samples", "coverage": "unavailable", "current_max_a": None}
+             "source": "local-energy-samples", "coverage": "unavailable", "current_max_a": None,
+             "power_max_kw": None, "power_max_provenance": None}
     source, charger = transaction.get("source_id"), transaction.get("charger_id")
     connector, tx_id = transaction.get("connector_id"), transaction.get("id")
     start = _when(transaction.get("started_at"))
@@ -82,6 +108,8 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
         return empty
     now = datetime.now(timezone.utc)
     current_max = None
+    power_max = None
+    power_max_provenance = None
     with sqlite3.connect(f"file:{Path(database).resolve()}?mode=ro", uri=True) as db:
         db.execute("PRAGMA query_only=ON")
         tables = {row[0] for row in db.execute(
@@ -142,6 +170,10 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
                     current = _quantity(sample[0].get("current_import_a"))
                     if current is not None and (current_max is None or current > current_max):
                         current_max = current
+                    power, provenance = _power(sample[0], dc_verified=dc_verified)
+                    if power is not None and (power_max is None or power > power_max
+                            or (power == power_max and provenance == "reported")):
+                        power_max, power_max_provenance = power, provenance
     limited = len(rows) > scan_limit
     baseline = _quantity(transaction.get("meter_start_wh"))
     samples = {}
@@ -155,7 +187,7 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
             continue
         item, at = sample
         meter = _quantity(item.get("energy_wh"))
-        watts = _quantity(item.get("power_w"))
+        power, power_provenance = _power(item, dc_verified=dc_verified)
         # The current CSMS export/v1 contract has no verified SoC series field.
         # Only an explicitly labeled OCPP MeterValues source may opt in.
         soc = (_quantity(item.get("soc"))
@@ -167,11 +199,11 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
         offered = _quantity(item.get("current_offered_a"))
         temperature = _temperature(item.get("temperature_c"))
         if all(value is None for value in
-               (meter, watts, soc, voltage, current, offered, temperature)):
+               (meter, power, soc, voltage, current, offered, temperature)):
             continue
         key = (at.isoformat(), event_id, sample_index)
         samples[key] = {"at": at.isoformat(), "_source_order": source_order, "meter_wh": meter,
-                        "power_kw": watts / 1000 if watts is not None else None,
+                        "power_kw": power, "power_provenance": power_provenance,
                         "soc": soc, "voltage_v": voltage, "current_import_a": current,
                         "current_offered_a": offered, "temperature_c": temperature}
     ordered = [samples[k] for k in sorted(samples)]
@@ -201,7 +233,8 @@ def transaction_timeline(database: str | Path, transaction: dict, *, scan_limit:
         limited = True
     return {"points": ordered, "limited": limited,
             "discontinuous": discontinuous,
-            "source": sample_source, "coverage": "observed-window", "current_max_a": current_max}
+            "source": sample_source, "coverage": "observed-window", "current_max_a": current_max,
+            "power_max_kw": power_max, "power_max_provenance": power_max_provenance}
 
 
 def timeline_charts(points: list[dict]) -> list[dict]:

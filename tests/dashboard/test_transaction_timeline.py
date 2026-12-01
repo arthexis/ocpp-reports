@@ -282,7 +282,7 @@ def test_compact_detail_uses_verified_timeline_soc_only_as_fallback(tmp_path):
     assert 'class="soc-end">—' in unverified.text
 
 
-def test_timeline_table_hides_power_only_when_unmeasured(tmp_path):
+def test_timeline_table_always_shows_power_column(tmp_path):
     path = _db(tmp_path)
     _bound(path)
     _sample(path, 5, power_w=None, energy_wh=1100)
@@ -296,11 +296,11 @@ def test_timeline_table_hides_power_only_when_unmeasured(tmp_path):
     client = TestClient(web.create_app(path, allowed_source_ids=("a",)))
     without_power = client.get("/transactions/a/cp/7")
     assert without_power.status_code == 200
-    assert "<th>Potencia (kW)</th>" not in without_power.text
+    assert "<th>Potencia (kW)</th>" in without_power.text
     assert "<th>SoC (%)</th>" in without_power.text
     assert ">68.0</td>" in without_power.text
 
-    # Genuine power, including a valid zero, restores that column.
+    # Genuine power, including a valid zero, populates that column.
     with sqlite3.connect(path) as db:
         db.execute("UPDATE energy_samples SET payload=json_set(payload, '$.power_w', 0)"
                    " WHERE source_id='a' AND event_id=5")
@@ -520,3 +520,44 @@ def test_session_current_max_replicated_samples(tmp_path):
     assert series["source"] == "replicated-meter-samples"
     assert series["current_max_a"] == 42.5
     assert len(series["points"]) == 1
+
+
+def test_verified_dc_power_fallback_precedence_and_maximum(tmp_path):
+    path = _db(tmp_path)
+    _bound(path)
+    _sample(path, 1, power_w=None, voltage_v=750, current_import_a=200,
+            current_offered_a=201)
+    _sample(path, 2, power_w=120000, voltage_v=760, current_import_a=200)
+    _sample(path, 3, power_w=None, voltage_v=800, current_import_a=0)
+    _sample(path, 4, power_w=None, voltage_v=800, current_offered_a=200)
+    _sample(path, 5, power_w=None, voltage_v=750, current_import_a=200,
+            meter_channels=[{"measurand": "Voltage", "phase": "L1"}])
+    unknown = transaction_timeline(path, _tx(), include_current_max=True)
+    assert [p["power_kw"] for p in unknown["points"]] == [None, 120, None, None, None]
+    dc = transaction_timeline(path, _tx(), dc_verified=True, include_current_max=True)
+    assert [p["power_kw"] for p in dc["points"]] == [150, 120, 0, None, None]
+    assert [p["power_provenance"] for p in dc["points"]] == [
+        "calculated-dc", "reported", "calculated-dc", None, None]
+    assert dc["power_max_kw"] == 150
+    assert dc["power_max_provenance"] == "calculated-dc"
+    assert transaction_timeline(path, _tx(), dc_verified=True,
+                                include_current_max=True, scan_limit=2)["power_max_kw"] == 150
+    with sqlite3.connect(path) as db:
+        db.execute("INSERT INTO current_transactions VALUES (?,?,?,?)",
+                   ("a", "cp", 7, json.dumps(_tx())))
+    inventory = tmp_path / "dc-connectors.json"
+    inventory.write_text(json.dumps([
+        {"source_id": "b", "charger_id": "cp", "connector_id": 1},
+        {"source_id": "a", "charger_id": "cp", "connector_id": 2},
+    ]))
+    client = TestClient(web.create_app(path, dc_connector_file=inventory))
+    html = client.get("/transactions/a/cp/7").text
+    assert "150.000" not in html
+    inventory.write_text(json.dumps([
+        {"source_id": "a", "charger_id": "cp", "connector_id": 1},
+    ]))
+    client = TestClient(web.create_app(path, dc_connector_file=inventory))
+    html = client.get("/transactions/a/cp/7").text
+    assert 'title="Calculada: voltaje × corriente importada (CC)">150.000</td>' in html
+    assert 'title="Medida: Power.Active.Import">120.000</td>' in html
+    assert "150.00 kW" in html

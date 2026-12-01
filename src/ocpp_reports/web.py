@@ -14,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 from .warehouse_queries import snapshot
 from .warehouse.transaction_detail import transaction_detail
 from .warehouse.transaction_timeline import transaction_timeline, timeline_charts
+from .warehouse.dc_connectors import DEFAULT_PATH, load_dc_connectors
 from .warehouse.active_sessions import is_active_session
 from .warehouse.event_groups import (event_groups_page, event_group_details,
                                      latest_heartbeat_at, latest_charger_receipt_at)
@@ -374,7 +375,8 @@ def project_dashboard_connectors(data: dict, *, now: datetime, connector_view: s
 
 def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | None = None,
                title: str = "OCPP Reports", timezones: tuple[str, ...] = ("UTC",),
-               brand_image_url: str | None = None, csv_profile: str = "vendor") -> FastAPI:
+               brand_image_url: str | None = None, csv_profile: str = "vendor",
+               dc_connector_file: str | Path = DEFAULT_PATH) -> FastAPI:
     if csv_profile not in CSV_PROFILES:
         raise ValueError("Unsupported charger CSV profile")
     if brand_image_url is not None:
@@ -391,6 +393,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
     zones = dashboard_timezones(timezones)
     app = FastAPI(title="OCPP Reports", docs_url=None, redoc_url=None, openapi_url=None)
     warehouse = Path(database)
+    dc_connectors = load_dc_connectors(dc_connector_file)
     templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
     def _can_view_configuration(request: Request) -> bool:
@@ -1221,7 +1224,9 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 if all(k != "tz" or v in zones for k, v in values):
                     back_href = "/?" + urlencode(values) + "#transactions"
         try:
-            timeline = transaction_timeline(warehouse, transaction, include_current_max=True)
+            dc_verified = (source_id, charger_id, transaction.get("connector_id")) in dc_connectors
+            timeline = transaction_timeline(warehouse, transaction, include_current_max=True,
+                                            dc_verified=dc_verified)
         except (OSError, sqlite3.Error) as exc:
             raise HTTPException(503, "Timeline warehouse unavailable") from exc
         # The latest independently verified OCPP SoC sample can populate the
@@ -1231,8 +1236,6 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             (p["soc"] for p in reversed(timeline["points"]) if p.get("soc") is not None),
             None,
         )
-        # Show the power column only when at least one verified sample exists.
-        timeline_has_power = any(p.get("power_kw") is not None for p in timeline["points"])
         timeline_available = {
             field: any(p.get(field) is not None for p in timeline["points"])
             for field in ("soc", "voltage_v", "current_import_a",
@@ -1243,7 +1246,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             {"title": title, "brand_image_url": brand_image_url, "transaction": transaction, "timezone": selected_zone,
              "timezones": zones, "refresh_active": active,
              "timeline": timeline, "timeline_charts": timeline_charts(timeline["points"]),
-             "timeline_soc_end": timeline_soc_end, "timeline_has_power": timeline_has_power,
+             "timeline_soc_end": timeline_soc_end,
              "timeline_available": timeline_available,
              "back_href": back_href,
               "elapsed_duration": session_duration(transaction.get("started_at"), datetime.now(timezone.utc).isoformat()) if active else None},

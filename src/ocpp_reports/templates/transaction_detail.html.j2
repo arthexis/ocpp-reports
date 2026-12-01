@@ -118,11 +118,11 @@ main{max-width:1320px}
 <p class="timeline-empty">Historial de mediciones no disponible para esta sesión. Se conservan los totales y métricas verificados arriba; no se genera una curva estimada.</p>
 {% endif %}
 <div class="timeline-evidence" tabindex="0" aria-label="Tabla de mediciones verificadas"><table>
-<thead><tr><th>Observada</th><th>Energía (kWh)</th>{% if timeline_has_power %}<th>Potencia (kW)</th>{% endif %}{% if timeline_available.soc %}<th>SoC (%)</th>{% endif %}<th>Voltaje (V)</th><th>Corriente (A)</th><th>Ofrecida (A)</th><th>Temp. (°C)</th></tr></thead>
+<thead><tr><th>Observada</th><th>Energía (kWh)</th><th>Potencia (kW)</th>{% if timeline_available.soc %}<th>SoC (%)</th>{% endif %}<th>Voltaje (V)</th><th>Corriente (A)</th><th>Ofrecida (A)</th><th>Temp. (°C)</th></tr></thead>
 <tbody>{% for point in timeline.points %}<tr>
 <td>{{ point.at|display_date(timezone, seconds=true) }}</td>
 <td>{{ '%.3f'|format(point.energy_kwh) if point.energy_kwh is not none else '—' }}</td>
-{% if timeline_has_power %}<td>{{ '%.3f'|format(point.power_kw) if point.power_kw is not none else '—' }}</td>{% endif %}
+<td{% if point.power_provenance == 'reported' %} title="Medida: Power.Active.Import"{% elif point.power_provenance == 'calculated-dc' %} title="Calculada: voltaje × corriente importada (CC)"{% endif %}>{{ '%.3f'|format(point.power_kw) if point.power_kw is not none else '—' }}</td>
 {% if timeline_available.soc %}<td>{{ '%.1f'|format(point.soc) if point.soc is not none else '—' }}</td>{% endif %}
 <td>{{ '%.1f'|format(point.voltage_v) if point.voltage_v is not none else '' }}</td>
 <td>{{ '%.2f'|format(point.current_import_a) if point.current_import_a is not none else '' }}</td>
@@ -139,6 +139,7 @@ main{max-width:1320px}
 <div><dt>Fin</dt><dd>{{ transaction.stopped_at|display_date(timezone) if transaction.stopped_at else "Activa / sin cierre" }}</dd></div>
 <div><dt>{{ "Duración transcurrida (aprox.)" if refresh_active else "Duración final" }}</dt><dd>{{ elapsed_duration if refresh_active else transaction.started_at|session_duration(transaction.stopped_at) if transaction.stopped_at else "—" }}</dd></div>
 <div><dt>Zona horaria</dt><dd>{{ timezone }}</dd></div>
+<div><dt>Potencia máx.</dt><dd{% if timeline.power_max_provenance == "reported" %} title="Máximo reportado: Power.Active.Import"{% elif timeline.power_max_provenance == "calculated-dc" %} title="Máximo calculado: voltaje × corriente importada (CC)"{% endif %}>{{ "%.2f"|format(timeline.power_max_kw) ~ " kW" if timeline.power_max_kw is not none else "—" }}</dd></div>
 </dl></section>
 </main>
 <script>
