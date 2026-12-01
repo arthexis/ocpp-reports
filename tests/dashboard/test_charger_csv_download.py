@@ -136,7 +136,7 @@ def test_transaction_csv_matches_charger_row_and_preserves_scope(tmp_path, profi
         assert response.status_code == 200
         assert rows(response) == [charger[0], charger[txid]]
         assert response.headers["content-disposition"] == (
-            f'attachment; filename="transaction-a-same-{txid}.csv"')
+            f'attachment; filename="tx-a-same-{txid}.csv"')
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["x-content-type-options"] == "nosniff"
         assert response.headers["content-type"].startswith("text/csv")

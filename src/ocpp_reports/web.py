@@ -1175,7 +1175,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             raise HTTPException(503, "Transaction report unavailable") from exc
         safe_source = re.sub(r"[^A-Za-z0-9._-]", "_", source_id)[:64]
         safe_charger = re.sub(r"[^A-Za-z0-9._-]", "_", charger_id)[:80]
-        filename = (f"transaction-{safe_source or 'source'}-"
+        filename = (f"tx-{safe_source or 'source'}-"
                     f"{safe_charger or 'station'}-{transaction_id}.csv")
         return Response(
             content=content, media_type="text/csv; charset=utf-8",
