@@ -625,6 +625,7 @@ def test_charger_and_connector_detail_headers_inherit_instance_branding(tmp_path
     for route in ("/chargers/a/same", "/connectors/a/same/1"):
         branded = client.get(route)
         assert branded.status_code == 200
+        assert 'href="/?tz=UTC#connectors">← Dashboard</a>' in branded.text
         assert '<img class="brand-logo" src="/assets/brand-light.png" alt="Customer Dashboard"' in branded.text
         assert '<h1 hidden>Customer Dashboard</h1>' in branded.text
         assert 'onerror="this.hidden=true;this.nextElementSibling.hidden=false"' in branded.text
