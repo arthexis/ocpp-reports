@@ -119,3 +119,40 @@ def test_source_and_charger_required_even_if_other_source_has_same_id(tmp_path):
     client = TestClient(create_app(db, allowed_source_ids=("a",)))
     assert client.get("/chargers/a/same/report.csv").status_code == 404
     assert client.get("/chargers/b/same/report.csv").status_code == 404
+
+
+@pytest.mark.parametrize("profile", ["vendor", "vendor-csv"])
+def test_transaction_csv_matches_charger_row_and_preserves_scope(tmp_path, profile):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    client = TestClient(create_app(
+        db, allowed_source_ids=("a",), csv_profile=profile,
+        timezones=("America/Monterrey",)))
+    suffix = "?tz=America/Monterrey"
+    charger = rows(client.get("/chargers/a/same/report.csv" + suffix))
+    for txid in (1, 23, 46):
+        path = f"/transactions/a/same/{txid}/report.csv"
+        response = client.get(path + suffix)
+        assert response.status_code == 200
+        assert rows(response) == [charger[0], charger[txid]]
+        assert response.headers["content-disposition"] == (
+            f'attachment; filename="txn-a-same-{txid}.csv"')
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["content-type"].startswith("text/csv")
+    html = client.get("/transactions/a/same/1" + suffix)
+    assert html.status_code == 200
+    assert 'Descargar CSV' in html.text
+    assert '/transactions/a/same/1/report.csv?tz=America/Monterrey' in html.text
+    assert client.get("/transactions/b/same/1/report.csv").status_code == 404
+    assert client.get("/transactions/a/empty/1/report.csv").status_code == 404
+    assert client.get("/transactions/a/same/999/report.csv").status_code == 404
+    assert client.get("/transactions/a/same/1/report.csv?tz=Europe/Paris").status_code == 422
+
+
+def test_transaction_csv_permission():
+    path = "/transactions/a/same/1/report.csv"
+    assert route_permission(path, "GET") == Permission.TRANSACTIONS_VIEW
+    assert route_permission(path, "POST") is None
+    assert route_permission("/transactions/a/same/1/other", "GET") is None
+    assert route_permission("/transactions/a//1/report.csv", "GET") is None

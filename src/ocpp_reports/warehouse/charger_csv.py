@@ -16,9 +16,13 @@ from ..reports.vendor_common import writer_buffer, local_date
 CSV_PROFILES = frozenset({"vendor", "vendor-csv"})
 
 
-def charger_transactions(database: str | Path, *, source_id: str, charger_id: str
+def charger_transactions(database: str | Path, *, source_id: str, charger_id: str,
+                         transaction_id: int | None = None
                          ) -> tuple[list[dict], str] | None:
-    """Return (deduplicated sessions, location) or None for an unknown device.
+    """Return (deduplicated sessions, location) or None for an unknown identity.
+
+    When transaction_id is supplied, query only that session and return None
+    if it does not exist, even when the charger itself is known.
 
     Authorization is enforced by the HTTP route before this function is called.
     Every SQL read is constrained to the exact source and charger; no paging or
@@ -42,8 +46,10 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
             rows = db.execute(
                 "SELECT transaction_id,payload FROM " + local
                 + " WHERE source_id=? AND charger_id=?"
+                + (" AND transaction_id=?" if transaction_id is not None else "")
                 + " ORDER BY transaction_id,page_next DESC,page_after DESC,rowid DESC",
-                (source_id, charger_id))
+                (source_id, charger_id) if transaction_id is None
+                else (source_id, charger_id, transaction_id))
             for tx_id, payload in rows:
                 transaction = json.loads(payload)
                 _check_identity(transaction, charger_id, tx_id)
@@ -54,11 +60,17 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
                 "SELECT payload FROM collector_latest"
                 " WHERE source_id=? AND kind='transaction'"
                 " AND json_extract(payload,'$.charger_id')=?"
-                " ORDER BY record_key", (source_id, charger_id))
+                + (" AND json_extract(payload,'$.id')=?" if transaction_id is not None else "")
+                + " ORDER BY record_key",
+                (source_id, charger_id) if transaction_id is None
+                else (source_id, charger_id, transaction_id))
             for (payload,) in rows:
                 transaction = json.loads(payload)
-                tx_id = _check_identity(transaction, charger_id)
+                tx_id = _check_identity(transaction, charger_id, transaction_id)
                 by_id.setdefault(tx_id, transaction)
+
+        if transaction_id is not None and not by_id:
+            return None
 
         found = bool(by_id)
         if not found and "connector_state" in tables:

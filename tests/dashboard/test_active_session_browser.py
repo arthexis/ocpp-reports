@@ -228,7 +228,11 @@ def test_offline_chromium_mobile_and_desktop(tmp_path):
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
                 assert page.locator("#transaction-power").count() == 0
                 assert page.locator("#transaction-timeline h2").count() == 0
-                assert page.locator(".back-link").bounding_box()["height"] >= 44
+                assert page.locator(".detail-header-primary > .back-link").bounding_box()["height"] >= 44
+                csv_link = page.get_by_role("link", name="Descargar CSV")
+                assert csv_link.get_attribute("href") == "/transactions/a/cp/7/report.csv?tz=UTC"
+                assert csv_link.get_attribute("download") is not None
+                assert csv_link.bounding_box()["height"] >= 44
                 detail_theme = page.evaluate("""() => {
                   const s = getComputedStyle(document.documentElement);
                   return Object.fromEntries(['--bg','--surface','--ink','--muted',
@@ -272,7 +276,7 @@ def test_offline_chromium_mobile_and_desktop(tmp_path):
                 tx, stale_connector = _data()
                 stale_connector["power_observed_at"] = _now(-500)
                 _replace(db_path, connector=stale_connector)
-                page.locator("header a").focus()
+                page.locator(".detail-header-primary > .back-link").focus()
                 page.evaluate("window.scrollTo(0, Math.min(150, document.body.scrollHeight))")
                 before_scroll = page.evaluate("window.scrollY")
                 before_requests = counts["GET"]
@@ -521,8 +525,8 @@ def test_215_measured_timeline_browser_viewports_and_refresh(tmp_path):
                         "1.300 kWh · 45.0%",
                     ]
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2")
-                    assert "tx_view=all" in page.locator(".back-link").get_attribute("href")
-                    page.locator(".back-link").click()
+                    assert "tx_view=all" in page.locator(".detail-header-primary > .back-link").get_attribute("href")
+                    page.locator(".detail-header-primary > .back-link").click()
                     assert page.url.endswith("tz=UTC#transactions")
                     page.get_by_role("link", name="Ver detalles de transacción 7").click()
                     assert page.locator("main").get_attribute("data-active") == "true"
@@ -555,7 +559,7 @@ def test_215_measured_timeline_browser_viewports_and_refresh(tmp_path):
                         with sqlite3.connect(db_path) as db:
                             db.execute("INSERT INTO energy_samples VALUES (?,?,?,?)",
                                        ("a", 13, 0, json.dumps(sample)))
-                        page.locator(".back-link").focus()
+                        page.locator(".detail-header-primary > .back-link").focus()
                         page.evaluate("window.scrollTo(0, 170)")
                         before = page.evaluate("window.scrollY")
                         page.clock.fast_forward(15_200)

@@ -66,7 +66,9 @@ main{max-width:1320px}
 {% include "page_geometry.css.j2" %}
 </style></head><body>
 <a class="skip-link" href="#content">Ir al contenido</a>
-{{ detail_header(title, back_href|default('/?tz=' ~ (timezone|urlencode) ~ '#transactions'), subtitle='Panel de sesiones · Solo lectura' ~ (' · Consulta cada 15 s' if refresh_active else ''), logo_url=brand_image_url) }}
+{% call detail_header(title, back_href|default('/?tz=' ~ (timezone|urlencode) ~ '#transactions'), subtitle='Panel de sesiones · Solo lectura' ~ (' · Consulta cada 15 s' if refresh_active else ''), logo_url=brand_image_url) %}
+<a class="back-link" href="/transactions/{{ transaction.source_id|urlencode }}/{{ transaction.charger_id|urlencode }}/{{ transaction.id }}/report.csv?tz={{ timezone|urlencode }}" download>Descargar CSV</a>
+{% endcall %}
 <main id="content" data-transaction-detail="true" data-active="{{ 'true' if refresh_active else 'false' }}">
 <div class="overview">
 <section class="detail-heading" aria-labelledby="transaction-heading">
