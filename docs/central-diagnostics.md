@@ -39,3 +39,40 @@ If multiple satellites have the same CP ID, pass `--source SOURCE_ID` when publi
 CSMS expiration of an upload capability is different from archive retention. Expired original upload URLs are retired while received archives remain locally for up to thirty days, allowing offline forwarding. After that interval, copies already delivered to Watchtower remain available according to Reports' archive retention policy. Central archive retention and field-tested deletion policy should be configured before unattended high-volume operation.
 
 No process writes to CSMS SQLite, reconstructs OCPP events, or changes charger session state.
+
+## Direct charger upload to the Collector (explicit mode)
+
+The existing Collector HTTPS host also accepts an upload-only capability for a
+known charger. This is separate from satellite archive forwarding and the
+operator download host. A CSMS operator with access to the existing protected
+Reports forwarder configuration requests a reservation before sending
+GetDiagnostics. The Collector verifies the source bearer, rejects held or
+unknown sources/chargers, and binds the request to the source and CP on the
+server. Duplicate CP IDs at different sites remain independent.
+
+* Reserve: POST /api/diagnostics/requests with source_id, cp and a random
+  32-hex request_id. A retry of the same pending reservation is idempotent.
+  The returned upload_path is relative to the existing Collector TLS origin.
+* Upload: POST or PUT to that capability path, raw or single-file multipart,
+  including a bounded vendor filename suffix. No permanent bearer goes to the
+  charger. The URL expires after two hours and permits one publication.
+* Status/revoke: authenticated GET/DELETE /api/diagnostics/requests/REQUEST_ID
+  with source_id query parameter. Status contains only a nonsecret request ID,
+  bound identity, state and, once durable, SHA-256 and byte count. An OCPP
+  Uploaded notification is not a Collector receipt.
+
+Body limit 100 MiB; archive structure/CRC read without extraction, expanded
+limit 256 MiB, 4096 members; ZIP, tar and tar.gz supported. Pending reservations
+are bounded to four per source and 64 per rolling day; eight simultaneous
+uploads globally. Expired IDs are retained as non-reusable tombstones. Named
+direct-upload partials older than two hours are cleaned on reservation;
+unnamed staging files disappear on process exit. The archive index and receipt
+commit together; a retry after interrupted publication verifies the immutable
+digest before reuse. No change to the warehouse cursor or existing forwarding
+protocol. Source credential rotation invalidates outstanding capabilities
+when the new collector config is loaded. Keep bearer URLs out of operator
+output, OCPP evidence and proxy access/error logs.
+
+Deploy Collector support first; the CSMS local destination remains default.
+Direct upload depends on charger DNS, routing and CA trust. It does not fix
+offline private receiver trust and must never trigger insecure fallback.
