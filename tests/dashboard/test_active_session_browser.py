@@ -215,7 +215,8 @@ def test_offline_chromium_mobile_and_desktop(tmp_path):
                     assert boxes[0]["x"] < boxes[1]["x"] < boxes[2]["x"]
                 # Session metadata uses two columns on phones/tablets, three on wide screens.
                 fields = page.locator("#transaction-session-data dl > div")
-                assert fields.count() == 6
+                assert fields.count() == 7
+                assert fields.locator("dt").all_inner_texts()[-1] == "Potencia máx."
                 assert fields.locator("dt").all_inner_texts()[:3] == ["Tarjeta RFID", "Corriente máx.", "Inicio"]
                 field_boxes = [fields.nth(i).bounding_box() for i in range(4)]
                 assert all(field_boxes)
