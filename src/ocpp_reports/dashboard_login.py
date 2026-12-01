@@ -129,6 +129,10 @@ def route_permission(path, method):
         return Permission.TRANSACTIONS_VIEW
     if method == "GET" and path.startswith("/transactions/") and len(path.split("/")) == 5 and all(path.split("/")[1:]):
         return Permission.TRANSACTIONS_VIEW
+    if (method == "GET" and path.startswith("/transactions/")
+            and len(path.split("/")) == 6 and all(path.split("/")[2:5])
+            and path.split("/")[-1] == "report.csv"):
+        return Permission.TRANSACTIONS_VIEW
     # Sensitive site contact details and writes require integrated admin login.
     # This is checked again against source scope and tenant inside the handlers.
     segments = path.split("/")

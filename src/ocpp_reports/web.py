@@ -1153,6 +1153,38 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             "energy_kwh": period_energy_kwh, "period": period, "floor": floor,
         }, headers={"Cache-Control": "no-store"})
 
+    @app.get("/transactions/{source_id}/{charger_id}/{transaction_id}/report.csv")
+    def transaction_csv_download(source_id: str, charger_id: str,
+                                 transaction_id: int, tz: str | None = None):
+        if allowed_source_ids is not None and source_id not in allowed_source_ids:
+            raise HTTPException(404, "Transaction not found")
+        selected_zone = tz or zones[0]
+        if selected_zone not in zones:
+            raise HTTPException(422, "Unsupported dashboard timezone")
+        try:
+            found = charger_transactions(
+                warehouse, source_id=source_id, charger_id=charger_id,
+                transaction_id=transaction_id)
+            if found is None:
+                raise HTTPException(404, "Transaction not found")
+            transactions, location = found
+            content = render_charger_csv(
+                transactions, location=location, timezone=selected_zone,
+                profile=csv_profile)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Transaction report unavailable") from exc
+        safe_source = re.sub(r"[^A-Za-z0-9._-]", "_", source_id)[:64]
+        safe_charger = re.sub(r"[^A-Za-z0-9._-]", "_", charger_id)[:80]
+        filename = (f"transaction-{safe_source or 'source'}-"
+                    f"{safe_charger or 'station'}-{transaction_id}.csv")
+        return Response(
+            content=content, media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            })
+
     @app.get("/transactions/{source_id}/{charger_id}/{transaction_id}", response_class=HTMLResponse)
     def transaction_page(request: Request, source_id: str, charger_id: str,
                          transaction_id: int, tz: str | None = None,
