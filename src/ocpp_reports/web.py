@@ -379,21 +379,6 @@ def project_dashboard_connectors(data: dict, *, now: datetime, connector_view: s
     return {"connectors": connector_rows, "status_counts": operational_counts}
 
 
-def _operational_destination(rows: list[dict], category: str) -> list[dict]:
-    """Match physical connectors, plus C0 only for stations with no physical rows."""
-    physical = {(r.get("source_id"), r.get("charger_id"))
-                for r in rows if r.get("connector_id") not in (0, None)}
-    warnings = _single_connector_disagreements(rows)
-    return [
-        r for r in rows
-        if (r.get("connector_id") not in (0, None)
-            or (r.get("connector_id") == 0
-                and (r.get("source_id"), r.get("charger_id")) not in physical))
-        and category in _operational_categories(
-            r, (r.get("source_id"), r.get("charger_id"), r.get("connector_id")) in warnings)
-    ]
-
-
 def _age_seconds(value: object, now: datetime) -> int | None:
     if not isinstance(value, str):
         return None
@@ -661,15 +646,12 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
               status: str = "", location: str = "",
               date_from: str = "", date_to: str = "", tz: str | None = None,
               tx_view: str = "success", tx_page: int = Query(1, ge=1),
-              event_page: int = Query(1, ge=1), connector_view: str = "individual",
-              operational_filter: str = ""):
+              event_page: int = Query(1, ge=1), connector_view: str = "individual"):
         tz = tz or zones[0]
         if tz not in zones:
             raise HTTPException(422, "Unsupported dashboard timezone")
         if connector_view not in ("combined", "station", "individual"):
             raise HTTPException(422, "Invalid connector view")
-        if operational_filter not in ("", "available", "faults", "uncertain"):
-            raise HTTPException(422, "Invalid operational filter")
         if tx_view not in ("success", "failed", "all", "active"):
             raise HTTPException(422, "Invalid transaction view")
         for day in (date_from, date_to):
@@ -727,7 +709,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             start = (tx_page - 1) * 10
             data["transactions"] = filtered_transactions[start:start + 10]
         projected = project_dashboard_connectors(
-            data, now=now, connector_view="combined" if operational_filter else connector_view,
+            data, now=now, connector_view=connector_view,
             source_freshness=source_freshness)
         # Operational 'Cargando' is a source-scoped summary, independent of
         # presentation search/status/date filters. Clear those filters when
@@ -740,8 +722,6 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         active_transactions_href = "/?" + urlencode(active_query) + "#transactions"
         operational_counts = projected["status_counts"]
         connector_rows = projected["connectors"]
-        if operational_filter:
-            connector_rows = _operational_destination(connector_rows, operational_filter)
         for row in connector_rows:
             row["source_age"] = source_ages.get(row.get("source_id"))
             row["activity_age"] = _age_seconds(row.get("last_activity_at"), now)
@@ -749,6 +729,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
 
         def dashboard_href(changes, fragment=""):
             query = dict(request.query_params)
+            # Saved status-card URLs no longer apply a connector filter.
+            query.pop("operational_filter", None)
             for key, value in changes.items():
                 if value is None:
                     query.pop(key, None)
@@ -756,11 +738,6 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                     query[key] = value
             return "/?" + urlencode(query) + fragment
 
-        operational_links = {
-            category: dashboard_href({"operational_filter": category}, "#connectors")
-            for category in ("available", "faults", "uncertain")
-        }
-        clear_operational_href = dashboard_href({"operational_filter": None}, "#connectors")
         clear_search_href = dashboard_href({"filter": None, "tx_page": None, "event_page": None})
         # The displayed page of sessions is not enough to establish the last
         # completed charge for each connector. Read only closed projections.
@@ -804,9 +781,6 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                                            "connector_rows": connector_rows,
                                            "operational_counts": operational_counts,
                                            "connector_view": connector_view,
-                                           "operational_filter": operational_filter,
-                                           "operational_links": operational_links,
-                                           "clear_operational_href": clear_operational_href,
                                            "clear_search_href": clear_search_href,
                                            "event_groups": event_groups,
                                            "event_page": event_page, "event_has_next": event_has_next,

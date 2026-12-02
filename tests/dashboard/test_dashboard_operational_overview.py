@@ -43,7 +43,7 @@ def test_status_first_and_historic_fault_not_hidden(monkeypatch, tmp_path):
     assert card_positions == sorted(card_positions)
     for name, border in zip(card_classes, ("#19975b", "#1976e9", "#b94d4d", "#dba520")):
         assert "." + name + "{border-left:4px solid " + border + "}" in html
-    assert 'operational_filter=faults#connectors' in html
+    assert "operational_filter=faults#connectors" not in html
     assert 'data-label="Snapshot recibido"' not in html
     assert '<th>Snapshot recibido</th>' not in html
     assert 'Estado reportado' not in html
@@ -145,14 +145,11 @@ def test_status_cards_render_station_and_connector_totals(monkeypatch, tmp_path)
     for view in ("combined", "station", "individual"):
         html = client.get("/?connector_view=" + view).text
         from tests.dashboard_html import DashboardHTML
-        from urllib.parse import urlsplit, parse_qs
         parsed = DashboardHTML(html)
         assert parsed.count("Disponibles") == "1 estación · 2 conectores"
-        available = next(a for a in parsed.find("a")
+        available = next(a for a in parsed.find("div")
                          if "operational-card--available" in a["attrs"].get("class", "").split())
-        link = urlsplit(available["attrs"]["href"])
-        assert link.fragment == "connectors"
-        assert parse_qs(link.query) == {"connector_view": [view], "operational_filter": ["available"]}
+        assert "href" not in available["attrs"]
         assert 'class="operational-card operational-card--charging"' in html
         assert "tx_view=active" in html
         assert DashboardHTML(html).count("Cargando") == "0 estaciones · 0 conectores"
@@ -224,7 +221,7 @@ def test_missing_or_invalid_original_status_time_is_unknown(monkeypatch, tmp_pat
         assert ">Estado sin fecha</span>" in client.get("/").text
 
 
-def test_operational_filter_matches_faulty_connector_even_with_zero_faulty_stations(monkeypatch, tmp_path):
+def test_old_status_card_bookmark_keeps_selected_connector_view(monkeypatch, tmp_path):
     from datetime import datetime, timezone
     from urllib.parse import urlencode
     from tests.dashboard_html import DashboardHTML
@@ -249,26 +246,21 @@ def test_operational_filter_matches_faulty_connector_even_with_zero_faulty_stati
     page = client.get(url)
     assert page.status_code == 200
     assert DashboardHTML(page.text).count("Falla / no disponible") == "0 estaciones · 1 conector"
-    assert "Filtro activo: Falla / no disponible" in page.text
-    assert "Quitar filtro" in page.text
-    assert "Ver conector 1 del cargador cp" in page.text
-    assert "Ver conector 0 del cargador cp" not in page.text
-    assert 'title="Estación C0: Available · Conector C1: Faulted"' in page.text
-    assert "Advertencia" in page.text
+    assert "Filtro activo:" not in page.text
+    assert "Quitar filtro" not in page.text
+    assert DashboardHTML(page.text).connector_ids() == [0]
     assert "source_id=site-a" in page.text
     assert client.get("/?source_id=other&operational_filter=faults").status_code == 403
-    assert client.get("/?operational_filter=invalid").status_code == 422
+    assert client.get("/?operational_filter=invalid").status_code == 200
 
 
-def test_operational_destinations_share_count_categories():
-    rows = [
-        {"source_id": "a", "charger_id": "one", "connector_id": 0, "status": "Available"},
-        {"source_id": "a", "charger_id": "one", "connector_id": 1, "status": "Faulted"},
-        {"source_id": "b", "charger_id": "only", "connector_id": 0, "status": "Unavailable", "stale": True},
-        {"source_id": "a", "charger_id": "two", "connector_id": 1, "status": "Available"},
-    ]
-    counts = web._operational_status_counts(rows)
-    for category in ("available", "faults", "uncertain"):
-        destination = web._operational_destination(rows, category)
-        assert sum(r["connector_id"] != 0 for r in destination) == counts[category]["connectors"]
-    assert [(r["charger_id"], r["connector_id"]) for r in web._operational_destination(rows, "faults")] == [("one", 1), ("only", 0)]
+def test_old_fault_bookmark_keeps_healthy_and_faulty_individual_connectors(
+        dashboard_client_factory, dashboard_snapshot_factory):
+    data = dashboard_snapshot_factory()
+    data["connectors"].append({**data["connectors"][0], "connector_id": 2, "status": "Faulted"})
+    client = dashboard_client_factory(data)
+    page = client.get("/", params={"operational_filter": "faults", "filter": "Garage"})
+    assert page.status_code == 200
+    assert DashboardHTML(page.text).connector_ids() == [1, 2]
+    assert "Filtro activo:" not in page.text
+    assert 'value="Garage"' in page.text
