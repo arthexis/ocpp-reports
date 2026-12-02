@@ -60,7 +60,7 @@ class DashboardHTML(HTMLParser):
 
     def count(self, label):
         """Operational station/connector count, looked up by visible card label."""
-        cards = self.find("a")
+        cards = [node for node in self.elements if node["tag"] in ("a", "div")]
         matches = [card for card in cards
                    if "operational-card" in card["attrs"].get("class", "").split()
                    and any(child["parent"] is card and child["tag"] == "span"

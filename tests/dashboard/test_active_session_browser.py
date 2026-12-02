@@ -1407,3 +1407,36 @@ def test_connector_connection_and_timestamp_stay_compact(
                 context.close()
         finally:
             browser.close()
+
+def test_status_cards_are_summaries_with_large_counts(
+        dashboard_client_factory, dashboard_snapshot_factory):
+    playwright = pytest.importorskip("playwright.sync_api")
+    data = dashboard_snapshot_factory()
+    data["connectors"].append({
+        **data["connectors"][0], "connector_id": 2, "status": "Faulted",
+    })
+    client = dashboard_client_factory(data)
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        try:
+            for width in (360, 1366):
+                page = browser.new_page(
+                    viewport={"width": width, "height": 844}, is_mobile=width < 500)
+                page.route("**/*", _offline_route(client, {"GET": 0}))
+                page.goto("http://reports.test/?operational_filter=available#connectors",
+                          wait_until="load")
+                assert page.locator("#connectors tbody .status").count() == 4
+                assert not page.get_by_text("Filtro activo:", exact=False).count()
+                assert not page.get_by_text("Quitar filtro", exact=True).count()
+                for state in ("available", "fault", "uncertain"):
+                    card = page.locator(".operational-card--" + state)
+                    assert card.evaluate("(el) => el.tagName") == "DIV"
+                    assert not card.locator("a,button").count()
+                    assert card.evaluate("""el => [...el.querySelectorAll('b')].every(
+                        b => parseFloat(getComputedStyle(b).fontSize) >=
+                             parseFloat(getComputedStyle(b.parentElement).fontSize) + 6)""")
+                assert "tx_view=active" in page.locator(".operational-card--charging").get_attribute("href")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
+                page.close()
+        finally:
+            browser.close()

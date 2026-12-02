@@ -50,9 +50,8 @@ def test_all_dashboard_tables_shorten_dates_but_api_preserves_original(monkeypat
     html = DashboardHTML(filtered.text)
     reset, = html.find("a", id="reset-filters")
     assert reset["text"] == "Borrar búsqueda"
-    assert "operational_filter=available" in reset["attrs"]["href"]
-    clear, = [n for n in html.find("a") if n["text"] == "Quitar filtro"]
-    assert "filter=charger" in clear["attrs"]["href"]
+    assert "operational_filter" not in reset["attrs"]["href"]
+    assert "Quitar filtro" not in filtered.text
     assert 'name="tz"' in page.text and 'name="tx_view"' in page.text
     assert 'type="submit"' in page.text
 
