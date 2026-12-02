@@ -25,7 +25,8 @@ def test_desktop_table_scrolls_within_panel_and_mobile_is_compact(dashboard_sour
 
 def test_summary_count_meaning_is_visible_without_help(dashboard_source):
     source = dashboard_source
-    assert 'class="counts-legend">Cifras: estaciones (conectores individuales)' in source
+    assert 'class="operational-counts"' in source
+    assert "estaciones" in source and "conectores" in source
     assert "Solo lectura · Refresco de pantalla cada 5 s" in source
 
 

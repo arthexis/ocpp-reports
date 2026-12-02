@@ -2,6 +2,7 @@
 from fastapi.testclient import TestClient
 
 from ocpp_reports import web
+from tests.dashboard_html import DashboardHTML
 
 
 def _snapshot(*args, **kwargs):
@@ -34,7 +35,7 @@ def test_status_first_and_historic_fault_not_hidden(monkeypatch, tmp_path):
     assert 'setTimeout(apply, 650)' not in html
     assert 'name="filter"' in html and 'name="location"' not in html
     assert 'name="status"' not in html and 'name="date_from"' not in html
-    assert 'name="date_to"' not in html and 'id="reset-filters"' in html
+    assert 'name="date_to"' not in html and 'id="reset-filters"' not in html
     assert html.index('id="connectors"') < html.index('id="rfid-cards"')
     card_classes = ["operational-card--available", "operational-card--charging",
                     "operational-card--fault", "operational-card--uncertain"]
@@ -146,7 +147,7 @@ def test_status_cards_render_station_and_connector_totals(monkeypatch, tmp_path)
         from tests.dashboard_html import DashboardHTML
         from urllib.parse import urlsplit, parse_qs
         parsed = DashboardHTML(html)
-        assert parsed.count("Disponibles") == "1 (2)"
+        assert parsed.count("Disponibles") == "1 estación · 2 conectores"
         available = next(a for a in parsed.find("a")
                          if "operational-card--available" in a["attrs"].get("class", "").split())
         link = urlsplit(available["attrs"]["href"])
@@ -154,7 +155,7 @@ def test_status_cards_render_station_and_connector_totals(monkeypatch, tmp_path)
         assert parse_qs(link.query) == {"connector_view": [view], "operational_filter": ["available"]}
         assert 'class="operational-card operational-card--charging"' in html
         assert "tx_view=active" in html
-        assert "<strong>0 (0)</strong><span>Cargando</span>" in html
+        assert DashboardHTML(html).count("Cargando") == "0 estaciones · 0 conectores"
         assert "Estaciones (conectores individuales)" in html
 
 
@@ -190,9 +191,9 @@ def test_status_provenance_does_not_freshen_with_snapshots(monkeypatch, tmp_path
     assert '<th>Snapshot recibido</th>' not in html
     assert "Recepción de réplica" not in html
     assert "Tarjetas RFID" in html
-    assert '0 (0)</strong><span>Disponibles' in html
-    assert '1 (1)</strong><span>Falla' in html
-    assert '0 (0)</strong><span>Datos antiguos' in html
+    assert DashboardHTML(html).count("Disponibles") == "0 estaciones · 0 conectores"
+    assert DashboardHTML(html).count("Falla") == "1 estación · 1 conector"
+    assert DashboardHTML(html).count("Datos antiguos") == "0 estaciones · 0 conectores"
     # Presentation-only age classification does not alter authoritative API evidence.
     raw = client.get("/api/snapshot").json()["connectors"][0]
     assert raw["status_observed_at"] == original
@@ -216,8 +217,8 @@ def test_missing_or_invalid_original_status_time_is_unknown(monkeypatch, tmp_pat
     client = TestClient(web.create_app(tmp_path / "unused", allowed_source_ids=("site-a",)))
     html = client.get("/").text
     assert ">Estado sin fecha</span>" in html
-    assert '0 (0)</strong><span>Disponibles' in html
-    assert '1 (1)</strong><span>Datos antiguos' in html
+    assert DashboardHTML(html).count("Disponibles") == "0 estaciones · 0 conectores"
+    assert DashboardHTML(html).count("Datos antiguos") == "1 estación · 1 conector"
     for bad in ("not-a-time", "2026-10-29T15:35:00"):
         source["connectors"][0]["status_observed_at"] = bad
         assert ">Estado sin fecha</span>" in client.get("/").text
@@ -247,7 +248,7 @@ def test_operational_filter_matches_faulty_connector_even_with_zero_faulty_stati
                            "operational_filter": "faults", "filter": "Garage", "tx_page": 1})
     page = client.get(url)
     assert page.status_code == 200
-    assert DashboardHTML(page.text).count("Falla / no disponible") == "0 (1)"
+    assert DashboardHTML(page.text).count("Falla / no disponible") == "0 estaciones · 1 conector"
     assert "Filtro activo: Falla / no disponible" in page.text
     assert "Quitar filtro" in page.text
     assert "Ver conector 1 del cargador cp" in page.text

@@ -1,3 +1,4 @@
+from tests.dashboard_html import DashboardHTML
 """Dashboard renders minute-precision UTC timestamps without changing API evidence."""
 from fastapi.testclient import TestClient
 
@@ -44,7 +45,14 @@ def test_all_dashboard_tables_shorten_dates_but_api_preserves_original(monkeypat
     assert 'name="filter"' in page.text and 'type="search"' in page.text
     assert 'name="status"' not in page.text and 'name="location"' not in page.text
     assert 'name="date_from"' not in page.text and 'name="date_to"' not in page.text
-    assert 'id="reset-filters"' in page.text and "Limpiar" in page.text
+    assert 'id="reset-filters"' not in page.text
+    filtered = client.get("/", params={"filter": "charger", "operational_filter": "available"})
+    html = DashboardHTML(filtered.text)
+    reset, = html.find("a", id="reset-filters")
+    assert reset["text"] == "Borrar búsqueda"
+    assert "operational_filter=available" in reset["attrs"]["href"]
+    clear, = [n for n in html.find("a") if n["text"] == "Quitar filtro"]
+    assert "filter=charger" in clear["attrs"]["href"]
     assert 'name="tz"' in page.text and 'name="tx_view"' in page.text
     assert 'type="submit"' in page.text
 

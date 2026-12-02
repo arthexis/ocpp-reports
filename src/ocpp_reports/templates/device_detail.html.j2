@@ -28,6 +28,11 @@ th{background:#f6f8fb;color:#34455a;font-weight:650}.numeric{text-align:right;fo
 .status--off{background:#f7e8e8;color:#984545}.status--off::before{background:#c55b5b}
 .event-group{border:0;margin:0;padding:0}
 .event-group summary{cursor:pointer;padding:.05rem 0;color:var(--accent);font-weight:600;overflow-wrap:anywhere}
+.event-group summary{list-style:none;display:inline-flex;gap:.35rem;align-items:center}
+.event-group summary::-webkit-details-marker{display:none}
+.event-group-chevron{font-size:.8em;flex:none}
+.event-group[open] .event-group-chevron{transform:rotate(90deg)}
+.event-group-size{font-size:.78em;color:var(--muted);font-weight:500;white-space:nowrap}
 .event-group summary:hover{text-decoration:underline;text-underline-offset:2px}
 .event-detail{margin:.45rem 0}.event-expand-row td{padding:.05rem .65rem .5rem}
 .event-expand-row[hidden]{display:none}
@@ -216,7 +221,7 @@ padding:.55rem .8rem;border-radius:8px;text-decoration:none;font-weight:650}
 <tbody id="live-event-groups">
 {% for group in event_groups %}
 <tr class="event-summary-row"><td class="event-id">{{ group.first_event_id }}</td>
-<td class="event-action"><details class="event-group" data-source="{{ group.source_id }}" data-first-id="{{ group.first_event_id }}"><summary aria-label="Ver eventos de {{ group.action or 'Sin acción' }}; grupo {{ group.first_event_id }} de {{ group.event_count }} registros">{{ group.action or 'Sin acción' }}</summary></details></td>
+<td class="event-action"><details class="event-group" data-source="{{ group.source_id }}" data-first-id="{{ group.first_event_id }}"><summary aria-label="Ver eventos de {{ group.action or 'Sin acción' }}; grupo {{ group.first_event_id }} de {{ group.event_count }} registros"> <span class="event-group-chevron" aria-hidden="true">▶</span><span>{{ group.action or 'Sin acción' }}</span><span class="event-group-size" aria-hidden="true">({{ group.event_count }})</span></summary></details></td>
 <td class="event-date">{{ group.at|display_date(timezone) }}</td><td class="event-count">{{ group.event_count }}</td></tr>
 <tr class="event-expand-row" hidden><td colspan="4"><div class="event-detail"><p class="muted note">Los detalles se consultan al abrir.</p></div></td></tr>
 {% else %}<tr><td colspan="4" class="empty">Sin eventos recientes para este cargador</td></tr>{% endfor %}
