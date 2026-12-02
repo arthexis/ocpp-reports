@@ -25,8 +25,8 @@ def _html(dashboard_client_factory, data):
 def test_unchanged_51_hour_status_with_recent_source_and_connected_stays_available(dashboard_client_factory, dashboard_snapshot_factory):
     data = dashboard_snapshot_factory()
     html = _html(dashboard_client_factory, data)
-    assert _has_badge(html, "Estado", "Available", "status--ok")
-    assert _has_badge(html, "Conectado", css="status--ok", titled=True)
+    assert _has_badge(html, "Estado", "Disponible", "status--ok")
+    assert _has_badge(html, "Última conexión observada", css="status--ok", titled=True)
     assert not _has_badge(html, "Estado", "Origen atrasado")
     assert not _has_badge(html, "Estado", "Estado sin fecha")
     assert html.count("Disponibles") == "1 (1)"
@@ -35,16 +35,16 @@ def test_unchanged_51_hour_status_with_recent_source_and_connected_stays_availab
 
 def test_recent_source_with_observed_disconnection_is_not_available(dashboard_client_factory, dashboard_snapshot_factory):
     html = _html(dashboard_client_factory, dashboard_snapshot_factory(connected=False))
-    assert _has_badge(html, "Estado", "Available", "status--historic")
-    assert _has_badge(html, "Conectado", css="status--off", titled=True)
+    assert _has_badge(html, "Estado", "Disponible", "status--historic")
+    assert _has_badge(html, "Última conexión observada", css="status--off", titled=True)
     assert html.count("Disponibles") == "0 (0)"
     assert html.count("Datos antiguos") == "1 (1)"
 
 
 def test_old_source_stays_neutral_despite_last_connected_true(dashboard_client_factory, dashboard_snapshot_factory):
     html = _html(dashboard_client_factory, dashboard_snapshot_factory(source_age_seconds=3600))
-    assert _has_badge(html, "Estado", "Available", "status--historic")
-    assert _has_badge(html, "Conectado", "Desconocido", css="status--warn", titled=True)
+    assert _has_badge(html, "Estado", "Disponible", "status--historic")
+    assert _has_badge(html, "Última conexión observada", "Desconocido", css="status--warn", titled=True)
     assert not _has_badge(html, "Estado", "Origen atrasado")
     assert html.count("Disponibles") == "0 (0)"
 
@@ -53,13 +53,13 @@ def test_missing_status_timestamp_does_not_invent_new_status(dashboard_client_fa
     html = _html(dashboard_client_factory, dashboard_snapshot_factory(status_timestamp=False))
     assert _has_badge(html, "Estado", "Estado sin fecha")
     assert not _has_badge(html, "Estado", "Origen atrasado")
-    assert _has_badge(html, "Estado", "Available", "status--ok")
+    assert _has_badge(html, "Estado", "Disponible", "status--ok")
 
 
 def test_absent_source_evidence_does_not_claim_live_connectivity(dashboard_client_factory, dashboard_snapshot_factory):
     html = _html(dashboard_client_factory, dashboard_snapshot_factory(source_age_seconds=None))
     assert not _has_badge(html, "Estado", "Origen sin fecha")
-    assert _has_badge(html, "Conectado", "Desconocido", css="status--warn", titled=True)
+    assert _has_badge(html, "Última conexión observada", "Desconocido", css="status--warn", titled=True)
 
 
 def test_timestamp_validation_and_pipeline_freshness_are_distinct():
@@ -92,8 +92,8 @@ def test_sqlite_connection_flags_drive_badges_and_counts(
     # Model the SQLite snapshot's integer column rather than a boolean fixture.
     data = dashboard_snapshot_factory(connected=raw_flag)
     html = _html(dashboard_client_factory, data)
-    assert _has_badge(html, "Estado", "Available", status_class)
-    assert _has_badge(html, "Conectado", badge)
+    assert _has_badge(html, "Estado", "Disponible", status_class)
+    assert _has_badge(html, "Última conexión observada", badge)
     assert html.count("Disponibles") == available_count
     assert html.count("Datos antiguos") == uncertain_count
     assert any(web.display_date(data["connectors"][0]["status_observed_at"], "UTC") in node["text"] for node in html.elements)
@@ -121,8 +121,8 @@ def test_connector_search_preserves_original_source_freshness(dashboard_client_f
     client = dashboard_client_factory(data)
     page = client.get("/", params={"filter": search, "connector_view": "individual", "tz": "UTC"})
     assert page.status_code == 200
-    assert _has_badge(DashboardHTML(page.text), "Estado", "Available", "status--ok")
-    assert _has_badge(DashboardHTML(page.text), "Conectado", css="status--ok", titled=True)
+    assert _has_badge(DashboardHTML(page.text), "Estado", "Disponible", "status--ok")
+    assert _has_badge(DashboardHTML(page.text), "Última conexión observada", css="status--ok", titled=True)
     assert DashboardHTML(page.text).count("Disponibles") == "1 (1)"
     assert not _has_badge(DashboardHTML(page.text), "Estado", "Origen sin fecha")
     assert not _has_badge(DashboardHTML(page.text), "Estado", "Origen atrasado")
@@ -137,7 +137,7 @@ def test_filtered_connector_displays_unknown_connection_for_old_source(dashboard
     html = DashboardHTML(dashboard_client_factory(data).get(
         "/", params={"filter": "Available"}).text)
     assert not _has_badge(html, "Estado", "Origen atrasado")
-    assert _has_badge(html, "Estado", "Available", "status--historic")
+    assert _has_badge(html, "Estado", "Disponible", "status--historic")
 
 
 def test_filtered_connector_does_not_widen_source_authorization(dashboard_client_factory, dashboard_snapshot_factory):
@@ -162,7 +162,7 @@ def test_charger_activity_does_not_use_status_notification_age(dashboard_client_
     data = dashboard_snapshot_factory(status_age_hours=51)
     data["connectors"][0]["last_activity_at"] = datetime.now(timezone.utc).isoformat()
     html = _html(dashboard_client_factory, data)
-    assert _has_badge(html, "Estado", "Available", "status--ok")
+    assert _has_badge(html, "Estado", "Disponible", "status--ok")
 
 
 def test_old_charger_activity_overrides_recent_pipeline(dashboard_client_factory, dashboard_snapshot_factory):
@@ -171,13 +171,13 @@ def test_old_charger_activity_overrides_recent_pipeline(dashboard_client_factory
         datetime.now(timezone.utc) - timedelta(seconds=240)
     ).isoformat()
     html = _html(dashboard_client_factory, data)
-    assert _has_badge(html, "Estado", "Available", "status--historic")
+    assert _has_badge(html, "Estado", "Disponible", "status--historic")
     assert html.count("Disponibles") == "0 (0)"
 
 
 def test_missing_charger_activity_preserves_legacy_behavior(dashboard_client_factory, dashboard_snapshot_factory):
     html = _html(dashboard_client_factory, dashboard_snapshot_factory())
-    assert _has_badge(html, "Estado", "Available", "status--ok")
+    assert _has_badge(html, "Estado", "Disponible", "status--ok")
 
 
 @pytest.mark.parametrize("timestamp", [
@@ -193,7 +193,7 @@ def test_recent_charger_activity_cannot_hide_stale_replication(dashboard_client_
     data = dashboard_snapshot_factory(source_age_seconds=3600)
     data["connectors"][0]["last_activity_at"] = datetime.now(timezone.utc).isoformat()
     html = _html(dashboard_client_factory, data)
-    assert _has_badge(html, "Estado", "Available", "status--historic")
+    assert _has_badge(html, "Estado", "Disponible", "status--historic")
     assert html.count("Disponibles") == "0 (0)"
 
 
@@ -215,6 +215,30 @@ def test_connection_indicator_across_views(dashboard_client_factory, dashboard_s
         data["connectors"][0]["connector_id"] = 0
     page = dashboard_client_factory(data).get("/", params={"connector_view": view})
     html = DashboardHTML(page.text)
-    assert _has_badge(html, "Conectado", expected, {"Sí": "status--ok", "No": "status--off", "Desconocido": "status--warn"}[expected])
+    assert _has_badge(html, "Última conexión observada", expected, {"Sí": "status--ok", "No": "status--off", "Desconocido": "status--warn"}[expected])
     assert not _has_badge(html, "Estado", "Origen atrasado")
     assert not _has_badge(html, "Estado", "Origen sin fecha")
+
+
+def test_report_activity_and_status_ages_are_distinct(dashboard_client_factory, dashboard_snapshot_factory):
+    data = dashboard_snapshot_factory(status_age_hours=51)
+    data["connectors"][0]["last_activity_at"] = datetime.now(timezone.utc).isoformat()
+    page = dashboard_client_factory(data).get("/")
+    assert page.status_code == 200
+    assert "Última conexión observada" in page.text
+    assert "Reporte del origen: Hace" in page.text
+    assert "Actividad del cargador: Hace" in page.text
+    assert "Último estado: Hace 2 d" in page.text
+    assert _has_badge(DashboardHTML(page.text), "Estado", "Disponible", "status--ok")
+
+
+def test_age_labels_and_status_localization_preserve_evidence():
+    now = datetime.now(timezone.utc)
+    assert web._age_seconds((now - timedelta(hours=49)).isoformat(), now) == 176400
+    assert web._age_seconds("invalid", now) is None
+    assert web._age_seconds((now + timedelta(seconds=1)).isoformat(), now) is None
+    assert web._age_label(None) == "Sin fecha válida"
+    assert web._age_label(176400) == "Hace 2 d"
+    assert web._status_label("Available") == "Disponible"
+    assert web._status_label("Warning") == "Advertencia"
+    assert web._status_label("stopped") == "Finalizada"

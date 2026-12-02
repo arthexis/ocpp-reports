@@ -266,6 +266,25 @@ def _single_connector_disagreements(connectors: list[dict]) -> set[tuple]:
     return result
 
 
+def _operational_categories(row: dict, warning: bool = False) -> set[str]:
+    """Use the same membership for operational counts and filtered destinations."""
+    state = (row.get("status") or "").lower()
+    states = set()
+    if state in ("faulted", "unavailable"):
+        states.add("faults")
+    if row.get("stale") or not state:
+        states.add("uncertain")
+    elif state == "charging":
+        states.add("charging")
+    elif state == "available":
+        states.add("available")
+    elif state not in ("faulted", "unavailable"):
+        states.add("uncertain")
+    if warning:
+        states.add("available")
+    return states
+
+
 def _operational_status_counts(connectors: list[dict]) -> dict[str, dict[str, int]]:
     """Count distinct stations and physical connectors, without counting C0 twice.
 
@@ -285,22 +304,9 @@ def _operational_status_counts(connectors: list[dict]) -> dict[str, dict[str, in
         selected = physical or [row for row in rows if row.get("connector_id") == 0]
         active_states: set[str] = set()
         for row in selected:
-            state = (row.get("status") or "").lower()
-            states: set[str] = set()
-            if state in ("faulted", "unavailable"):
-                states.add("faults")
-            if row.get("stale") or not state:
-                states.add("uncertain")
-            elif state == "charging":
-                states.add("charging")
-            elif state == "available":
-                states.add("available")
-            elif state not in ("faulted", "unavailable"):
-                states.add("uncertain")
-            # A single connector with C0 Available / C1 Faulted remains a
-            # reported fault, but also contributes to operational availability.
-            if (source, charger, row.get("connector_id")) in warnings:
-                states.add("available")
+            states = _operational_categories(
+                row, (source, charger, row.get("connector_id")) in warnings
+            )
             active_states.update(states)
             if physical:
                 for category in states:
@@ -371,6 +377,59 @@ def project_dashboard_connectors(data: dict, *, now: datetime, connector_view: s
             connector.get("connector_id")))
 
     return {"connectors": connector_rows, "status_counts": operational_counts}
+
+
+def _operational_destination(rows: list[dict], category: str) -> list[dict]:
+    """Match physical connectors, plus C0 only for stations with no physical rows."""
+    physical = {(r.get("source_id"), r.get("charger_id"))
+                for r in rows if r.get("connector_id") not in (0, None)}
+    warnings = _single_connector_disagreements(rows)
+    return [
+        r for r in rows
+        if (r.get("connector_id") not in (0, None)
+            or (r.get("connector_id") == 0
+                and (r.get("source_id"), r.get("charger_id")) not in physical))
+        and category in _operational_categories(
+            r, (r.get("source_id"), r.get("charger_id"), r.get("connector_id")) in warnings)
+    ]
+
+
+def _age_seconds(value: object, now: datetime) -> int | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            return None
+        age = (now - timestamp).total_seconds()
+        return int(age) if age >= 0 else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _age_label(seconds: int | None) -> str:
+    if seconds is None:
+        return "Sin fecha válida"
+    if seconds < 60:
+        return f"Hace {seconds} s"
+    if seconds < 3600:
+        return f"Hace {seconds // 60} min"
+    if seconds < 86400:
+        return f"Hace {seconds // 3600} h"
+    return f"Hace {seconds // 86400} d"
+
+
+def _status_label(value: object) -> str:
+    labels = {
+        "available": "Disponible", "charging": "Cargando", "preparing": "Preparando",
+        "finishing": "Finalizando", "suspendedev": "Suspendido por vehículo",
+        "suspendedevse": "Suspendido por cargador", "reserved": "Reservado",
+        "unavailable": "No disponible", "faulted": "En falla",
+        "warning": "Advertencia", "failed": "Falla", "occupied": "Ocupado",
+        "open": "Abierta", "active": "Activa", "closed": "Cerrada",
+        "stopped": "Finalizada", "completed": "Completada",
+    }
+    return labels.get(str(value or "").lower(), "Desconocido")
 
 
 def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | None = None,
@@ -468,6 +527,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
     templates.env.filters["minute_utc"] = minute_utc
     templates.env.filters["display_date"] = display_date
     templates.env.filters["session_duration"] = session_duration
+    templates.env.filters["status_label"] = _status_label
+    templates.env.filters["age_label"] = _age_label
 
     def read(source_id: str | None, charger_id: str | None, limit: int, *, transaction_pagination: dict | None = None,
              skip_events: bool = False):
@@ -600,12 +661,15 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
               status: str = "", location: str = "",
               date_from: str = "", date_to: str = "", tz: str | None = None,
               tx_view: str = "success", tx_page: int = Query(1, ge=1),
-              event_page: int = Query(1, ge=1), connector_view: str = "individual"):
+              event_page: int = Query(1, ge=1), connector_view: str = "individual",
+              operational_filter: str = ""):
         tz = tz or zones[0]
         if tz not in zones:
             raise HTTPException(422, "Unsupported dashboard timezone")
         if connector_view not in ("combined", "station", "individual"):
             raise HTTPException(422, "Invalid connector view")
+        if operational_filter not in ("", "available", "faults", "uncertain"):
+            raise HTTPException(422, "Invalid operational filter")
         if tx_view not in ("success", "failed", "all", "active"):
             raise HTTPException(422, "Invalid transaction view")
         for day in (date_from, date_to):
@@ -627,6 +691,12 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         now = datetime.now(timezone.utc)
         source_freshness = {source["source_id"]: _source_freshness(source, now)
                             for source in data["sources"]}
+        source_ages = {}
+        for source in data["sources"]:
+            ages = [_age_seconds(source.get(key), now)
+                    for key in ("last_ingested_at", "last_replication_received_at")]
+            source_ages[source["source_id"]] = min(
+                (age for age in ages if age is not None), default=None)
         paginated = data.get("transaction_pagination")
         # Keep connector/event filters in the established presentation path.
         rows = data["transactions"] if paginated is not None else None
@@ -656,8 +726,9 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             tx_page = min(tx_page, tx_pages)
             start = (tx_page - 1) * 10
             data["transactions"] = filtered_transactions[start:start + 10]
-        projected = project_dashboard_connectors(data, now=now, connector_view=connector_view,
-                                                 source_freshness=source_freshness)
+        projected = project_dashboard_connectors(
+            data, now=now, connector_view="combined" if operational_filter else connector_view,
+            source_freshness=source_freshness)
         # Operational 'Cargando' is a source-scoped summary, independent of
         # presentation search/status/date filters. Clear those filters when
         # navigating to all open sessions while preserving site and timezone.
@@ -669,6 +740,28 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         active_transactions_href = "/?" + urlencode(active_query) + "#transactions"
         operational_counts = projected["status_counts"]
         connector_rows = projected["connectors"]
+        if operational_filter:
+            connector_rows = _operational_destination(connector_rows, operational_filter)
+        for row in connector_rows:
+            row["source_age"] = source_ages.get(row.get("source_id"))
+            row["activity_age"] = _age_seconds(row.get("last_activity_at"), now)
+            row["status_age"] = _age_seconds(row.get("status_observed_at"), now)
+
+        def dashboard_href(changes, fragment=""):
+            query = dict(request.query_params)
+            for key, value in changes.items():
+                if value is None:
+                    query.pop(key, None)
+                else:
+                    query[key] = value
+            return "/?" + urlencode(query) + fragment
+
+        operational_links = {
+            category: dashboard_href({"operational_filter": category}, "#connectors")
+            for category in ("available", "faults", "uncertain")
+        }
+        clear_operational_href = dashboard_href({"operational_filter": None}, "#connectors")
+        clear_search_href = dashboard_href({"filter": None, "tx_page": None, "event_page": None})
         # The displayed page of sessions is not enough to establish the last
         # completed charge for each connector. Read only closed projections.
         latest_charge_at = (
@@ -711,6 +804,10 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                                            "connector_rows": connector_rows,
                                            "operational_counts": operational_counts,
                                            "connector_view": connector_view,
+                                           "operational_filter": operational_filter,
+                                           "operational_links": operational_links,
+                                           "clear_operational_href": clear_operational_href,
+                                           "clear_search_href": clear_search_href,
                                            "event_groups": event_groups,
                                            "event_page": event_page, "event_has_next": event_has_next,
                                            "title": title, "brand_image_url": brand_image_url, "source_id": source_id or "",

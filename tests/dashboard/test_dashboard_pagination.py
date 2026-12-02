@@ -82,5 +82,6 @@ def test_empty_page_is_stable(monkeypatch, tmp_path):
     client = TestClient(web.create_app(tmp_path / "unused"))
     html = client.get("/?tx_page=12").text
     assert "Sin transacciones" in html
-    assert "Mostrando 0–0 de 0" in html
+    assert "Sin resultados" in html
+    assert "Mostrando 0–0 de 0" not in html
     assert 'aria-current="page">1</span>' in html

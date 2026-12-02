@@ -7,7 +7,10 @@ from jinja2 import Environment, FileSystemLoader
 from pathlib import Path
 
 from ocpp_reports.warehouse.queries import snapshot
-from ocpp_reports.web import minute_utc, display_date, session_duration, _operational_status_counts
+from ocpp_reports.web import (
+    minute_utc, display_date, session_duration, _operational_status_counts,
+    _status_label, _age_label,
+)
 
 
 def test_forwarded_live_energy_and_finalization(tmp_path):
@@ -28,8 +31,10 @@ def test_forwarded_live_energy_and_finalization(tmp_path):
     environment.filters["minute_utc"] = minute_utc
     environment.filters["display_date"] = display_date
     environment.filters["session_duration"] = session_duration
+    environment.filters["status_label"] = _status_label
+    environment.filters["age_label"] = _age_label
     template = environment.get_template("dashboard.html.j2")
-    html = template.render(data=data, operational_counts=_operational_status_counts(data['connectors']), connector_rows=data['connectors'], connector_view='combined', source_id="", charger_id="", timezone="UTC", timezones=("UTC",), event_groups=[], transaction_counts={"success": 0, "failed": 0, "all": 1},
+    html = template.render(data=data, operational_counts=_operational_status_counts(data['connectors']), connector_rows=data['connectors'], connector_view='combined', operational_links={"available": "#connectors", "faults": "#connectors", "uncertain": "#connectors"}, source_id="", charger_id="", timezone="UTC", timezones=("UTC",), event_groups=[], transaction_counts={"success": 0, "failed": 0, "all": 1},
                            tx_page=1, tx_pages=1, tx_total=1, event_page=1, event_has_next=False)
     assert "34.75" in html and "en vivo" in html
     with sqlite3.connect(dbpath) as db:
@@ -40,6 +45,6 @@ def test_forwarded_live_energy_and_finalization(tmp_path):
         item.update(state="stopped", active=False, energy_wh=35000)
         db.execute("UPDATE collector_latest SET payload=?", (json.dumps(item),))
     finalized = snapshot(dbpath)
-    html = template.render(data=finalized, operational_counts=_operational_status_counts(finalized['connectors']), connector_rows=finalized['connectors'], connector_view='combined', source_id="", charger_id="", timezone="UTC", timezones=("UTC",), event_groups=[], transaction_counts={"success": 0, "failed": 0, "all": 1},
+    html = template.render(data=finalized, operational_counts=_operational_status_counts(finalized['connectors']), connector_rows=finalized['connectors'], connector_view='combined', operational_links={"available": "#connectors", "faults": "#connectors", "uncertain": "#connectors"}, source_id="", charger_id="", timezone="UTC", timezones=("UTC",), event_groups=[], transaction_counts={"success": 0, "failed": 0, "all": 1},
                            tx_page=1, tx_pages=1, tx_total=1, event_page=1, event_has_next=False)
     assert "35.00" in html and "(final)" not in html

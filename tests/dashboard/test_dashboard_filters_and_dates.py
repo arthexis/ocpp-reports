@@ -44,9 +44,9 @@ def test_all_dashboard_tables_shorten_dates_but_api_preserves_original(monkeypat
     assert 'name="filter"' in page.text and 'type="search"' in page.text
     assert 'name="status"' not in page.text and 'name="location"' not in page.text
     assert 'name="date_from"' not in page.text and 'name="date_to"' not in page.text
-    assert 'id="reset-filters"' not in page.text and "Limpiar" not in page.text
+    assert 'id="reset-filters"' in page.text and "Limpiar" in page.text
     assert 'name="tz"' in page.text and 'name="tx_view"' in page.text
-    assert 'type="submit"' not in page.text
+    assert 'type="submit"' in page.text
 
 
 def test_dashboard_configured_timezones_and_persistent_selector(monkeypatch, tmp_path):
@@ -111,7 +111,7 @@ def test_dashboard_text_status_location_and_date_filters(monkeypatch, tmp_path):
     by_source = client.get("/?filter=node-b")
     assert "cp-b" in by_source.text and "cp-a" not in by_source.text
     not_matching = client.get("/?filter=west&status=faulted")
-    assert "Sin conectores registrados" in not_matching.text
+    assert "Sin resultados" in not_matching.text
     assert client.get("/?date_from=2026-10-31&date_to=2026-10-30").status_code == 422
     assert client.get("/?date_from=oops").status_code == 422
     assert "cp-b" in client.get("/api/snapshot").json()["connectors"][1]["charger_id"]
