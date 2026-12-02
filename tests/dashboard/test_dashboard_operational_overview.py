@@ -143,7 +143,15 @@ def test_status_cards_render_station_and_connector_totals(monkeypatch, tmp_path)
     client = TestClient(web.create_app(tmp_path / "unused"))
     for view in ("combined", "station", "individual"):
         html = client.get("/?connector_view=" + view).text
-        assert 'class="operational-card operational-card--available" href="/?connector_view=' + view + '&amp;operational_filter=available#connectors"><strong>1 (2)</strong>' in html
+        from tests.dashboard_html import DashboardHTML
+        from urllib.parse import urlsplit, parse_qs
+        parsed = DashboardHTML(html)
+        assert parsed.count("Disponibles") == "1 (2)"
+        available = next(a for a in parsed.find("a")
+                         if "operational-card--available" in a["attrs"].get("class", "").split())
+        link = urlsplit(available["attrs"]["href"])
+        assert link.fragment == "connectors"
+        assert parse_qs(link.query) == {"connector_view": [view], "operational_filter": ["available"]}
         assert 'class="operational-card operational-card--charging"' in html
         assert "tx_view=active" in html
         assert "<strong>0 (0)</strong><span>Cargando</span>" in html

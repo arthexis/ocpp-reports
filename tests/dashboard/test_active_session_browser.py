@@ -300,7 +300,8 @@ def test_offline_chromium_mobile_and_desktop(tmp_path):
                 assert "35.60 kWh" in page.locator("#transaction-energy").inner_text()
                 assert "Final" in page.locator("#transaction-energy").inner_text()
                 assert page.locator("#transaction-power").count() == 0
-                assert page.locator("#transaction-status").inner_text().find("closed") >= 0
+                assert "Cerrada" in page.locator("#transaction-status").inner_text()
+                assert page.locator("#transaction-status .status").get_attribute("title") == "closed"
                 _shot(page, f"{label}-closed.png")
 
                 # Reset fixture before the second screen size.
