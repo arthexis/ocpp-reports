@@ -140,13 +140,11 @@ header{align-items:start;gap:.65rem}
   .connectors-panel th.connector-charge-count,.connectors-panel td.connector-charge-count{display:table-cell}
 }
 @media(min-width:521px){.connectors-panel table{min-width:1140px}}
-.counts-legend{font-size:.75rem;color:var(--muted);margin:-.3rem 0 .55rem}
 .status--historic{background:#e9edf2;color:#4c5969}
 .status--historic::before{background:#7c8998}
 @media(prefers-color-scheme:dark){.status--historic{background:#364354;color:#c1cbd8}}
 @media(max-width:520px){
   .operations{margin-bottom:.55rem}
-  .counts-legend{margin:-.15rem 0 .4rem;font-size:.7rem}
   .dashboard-grid{gap:.6rem}
   .dashboard-grid > section{padding:.7rem}
   .connectors-panel tbody tr{padding:.4rem;margin-bottom:.45rem}
@@ -161,9 +159,9 @@ header{align-items:start;gap:.65rem}
 @media(max-width:520px){
   .connector-mobile-text{display:inline}
   .connectors-panel td[data-label="Estado"] .status,
-  .connectors-panel td[data-label="Última conexión observada"] .status{font-size:.96rem;line-height:1.25;padding:.2rem .35rem;gap:.25rem}
+  .connectors-panel td[data-label="Conectado"] .status{font-size:.96rem;line-height:1.25;padding:.2rem .35rem;gap:.25rem}
   .connectors-panel td[data-label="Estado"] .status::before,
-  .connectors-panel td[data-label="Última conexión observada"] .status::before{width:.4rem;height:.4rem;flex-shrink:0}
+  .connectors-panel td[data-label="Conectado"] .status::before{width:.4rem;height:.4rem;flex-shrink:0}
   .connectors-panel td[data-label="Estado"]{align-items:center}
   .connector-scroll-hint{display:none}
 }
@@ -203,7 +201,7 @@ header{align-items:start;gap:.65rem}
   }
   .connectors-panel td::before{flex:0 0 auto;width:100%;font-size:.77rem;line-height:1.13}
   .connectors-panel td[data-label="Conector"]{grid-area:1/2}
-  .connectors-panel td[data-label="Última conexión observada"]{grid-area:3/2}
+  .connectors-panel td[data-label="Conectado"]{grid-area:3/2}
   .connectors-panel td[data-label="Potencia"]{grid-area:2/2}
   .connectors-panel td[data-label="Medidor"]{grid-area:4/1}
   .connectors-panel td[data-label="Ubicación"]{grid-area:1/1}
@@ -274,13 +272,25 @@ header{align-items:start;gap:.65rem}
 .header-filters .search-actions button,.header-filters .search-actions a{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:.35rem .5rem;font-size:.8rem;white-space:nowrap}
 .header-filters .search-actions button{cursor:pointer;border-radius:6px}
 .operational-filter-summary{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem;padding:.4rem 0}
-.telemetry-age{display:block;font-size:.75rem;white-space:normal}
-/* The longer observation heading and its badges must fit the compact table. */
-@media(min-width:521px) and (max-width:1100px){
-  .connectors-panel th:nth-child(5),.connectors-panel td:nth-child(5){white-space:normal;overflow-wrap:anywhere}
-  .connectors-panel td:nth-child(5) .status{max-width:100%;white-space:normal;overflow-wrap:anywhere}
-  .connectors-panel td:nth-child(5) .status::before{flex-shrink:0}
-  .connectors-panel td:nth-child(5) .telemetry-age{overflow-wrap:anywhere}
+.telemetry-trigger{display:inline-flex;gap:.25rem;align-items:center;white-space:nowrap;max-inline-size:100%;min-block-size:1.75rem;margin:0;padding:0;border:0;background:transparent;color:var(--accent);cursor:pointer;font:inherit}
+.telemetry-trigger .status{text-decoration:underline dotted;text-underline-offset:.16em}
+.telemetry-dialog{width:min(27rem,calc(100% - 2rem));max-width:none;padding:1rem 1.25rem;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
+.telemetry-dialog::backdrop{background:#0c1520aa}
+.telemetry-dialog dt{font-weight:650}.telemetry-dialog dd{margin:0 0 .6rem}
+.operational-card .operational-counts{display:block;font-size:.88rem;line-height:1.25}
+.operational-card .operational-counts span{white-space:nowrap;font-size:inherit;color:inherit}
+.connector-received .status-timestamp{font-variant-numeric:tabular-nums;white-space:nowrap}
+.status-timestamp--mobile{display:none}
+@media(min-width:1101px){
+  .connectors-panel th,.connectors-panel td{padding-inline:.45rem}
+  .connectors-panel td[data-label="Ubicación"],.connectors-panel td[data-label="Cargador"]{white-space:normal;overflow-wrap:anywhere}
+}
+@media(max-width:520px){
+  .telemetry-trigger .telemetry-icon{display:none}
+  .connectors-panel td[data-label="Conectado"] .status{font-size:.82rem}
+  .connector-received .status-timestamp--desktop{display:none}
+  .connector-received .status-timestamp--mobile{display:inline;font-size:.82rem}
+  .operational-card .operational-counts{font-size:.77rem}
 }
 @media(max-width:1100px){
   header .header-filters{flex-wrap:wrap;gap:.25rem}
@@ -297,7 +307,7 @@ header{align-items:start;gap:.65rem}
 <option value="{{ zone }}" {{ 'selected' if timezone == zone else '' }}>{{ zone }}</option>{% endfor %}</select></span></div></div>
 <form id="dashboard-filters" class="filters header-filters" method="get" action="/" role="search" aria-label="Filtrar datos del dashboard">
 <label for="dashboard-search"><input id="dashboard-search" class="unified-filter" type="search" name="filter" value="{{ filter }}" placeholder="Cargador, ubicación o estado" autocomplete="off"><span class="filter-caption">Filtrar</span></label>
-<div class="search-actions"><button type="submit">Buscar</button><a id="reset-filters" class="clear-filters" href="{{ clear_search_href }}">Limpiar</a></div>
+<div class="search-actions"><button type="submit">Buscar</button>{% if filter %}<a id="reset-filters" class="clear-filters" href="{{ clear_search_href }}">Borrar búsqueda</a>{% endif %}</div>
 <input type="hidden" name="tz" id="timezone-value" value="{{ timezone }}">
 <input type="hidden" name="tx_view" value="{{ tx_view }}">
 <input type="hidden" name="connector_view" value="{{ connector_view }}">
@@ -311,30 +321,39 @@ header{align-items:start;gap:.65rem}
 </header><main id="content">
 <section class="operations" aria-labelledby="operations-heading">
 <div class="panel-heading"><h2 id="operations-heading">Estado de los cargadores</h2>{{ panel_help('Estado de los cargadores', 'Estaciones (conectores individuales): C0 no se duplica. Se muestra el último estado, no una prueba de conexión actual. Una falla con origen atrasado también puede contarse como dato incierto.') }}</div>
-<p class="counts-legend">Cifras: estaciones (conectores individuales)</p><div class="cards operations-cards">
-<a class="operational-card operational-card--available" href="{{ operational_links.available }}"{% if operational_filter == 'available' %} aria-current="true"{% endif %}><strong>{{ operational_counts.available.stations }} ({{ operational_counts.available.connectors }})</strong><span>Disponibles</span></a>
-<a class="operational-card operational-card--charging" href="{{ active_transactions_href|default('#connectors') }}"><strong>{{ operational_counts.charging.stations }} ({{ operational_counts.charging.connectors }})</strong><span>Cargando</span></a>
-<a class="operational-card operational-card--fault" href="{{ operational_links.faults }}"{% if operational_filter == 'faults' %} aria-current="true"{% endif %}><strong>{{ operational_counts.faults.stations }} ({{ operational_counts.faults.connectors }})</strong><span>Falla / no disponible (último estado)</span></a>
-<a class="operational-card operational-card--uncertain" href="{{ operational_links.uncertain }}"{% if operational_filter == 'uncertain' %} aria-current="true"{% endif %}><strong>{{ operational_counts.uncertain.stations }} ({{ operational_counts.uncertain.connectors }})</strong><span>Datos antiguos / otros</span></a>
+{% macro card_counts(counts) -%}
+<strong class="operational-counts"><span>{{ counts.stations }} {{ 'estación' if counts.stations == 1 else 'estaciones' }}</span> · <span>{{ counts.connectors }} {{ 'conector' if counts.connectors == 1 else 'conectores' }}</span></strong>
+{%- endmacro %}<div class="cards operations-cards">
+<a class="operational-card operational-card--available" href="{{ operational_links.available }}"{% if operational_filter == 'available' %} aria-current="true"{% endif %}>{{ card_counts(operational_counts.available) }}<span>Disponibles</span></a>
+<a class="operational-card operational-card--charging" href="{{ active_transactions_href|default('#connectors') }}">{{ card_counts(operational_counts.charging) }}<span>Cargando</span></a>
+<a class="operational-card operational-card--fault" href="{{ operational_links.faults }}"{% if operational_filter == 'faults' %} aria-current="true"{% endif %}>{{ card_counts(operational_counts.faults) }}<span>Falla / no disponible (último estado)</span></a>
+<a class="operational-card operational-card--uncertain" href="{{ operational_links.uncertain }}"{% if operational_filter == 'uncertain' %} aria-current="true"{% endif %}>{{ card_counts(operational_counts.uncertain) }}<span>Datos antiguos / otros</span></a>
 </div></section>
 
-<div class="dashboard-grid"><section id="connectors" class="connectors-panel"><div class="transactions-heading table-panel-heading"><div class="panel-heading"><h2>Conectores</h2>{{ panel_help('Conectores', 'Estado: último informado; Recibido: fecha original del estado, no la hora de recepción del snapshot. Última conexión observada: bandera informada por el CSMS; Desconocido si falta evidencia vigente. La edad del reporte y la actividad del cargador son independientes del último cambio de estado. Potencia: medida reciente o capacidad nominal. Energía: medidor acumulado, no consumo de sesión. Cargas: transacciones históricas, incluso abiertas o sin energía. C0 resume la estación; no sumar sus valores a los de los conectores.') }}</div>
+<div class="dashboard-grid"><section id="connectors" class="connectors-panel"><div class="transactions-heading table-panel-heading"><div class="panel-heading"><h2>Conectores</h2>{{ panel_help('Conectores', 'Estado: último informado; Recibido: fecha original del estado, no la hora de recepción del snapshot. Conectado: última observación del CSMS, no una prueba de red en tiempo real; Sin datos si falta evidencia vigente. La edad del reporte y la actividad del cargador son independientes del último cambio de estado. Potencia: medida reciente o capacidad nominal. Energía: medidor acumulado, no consumo de sesión. Cargas: transacciones históricas, incluso abiertas o sin energía. C0 resume la estación; no sumar sus valores a los de los conectores.') }}</div>
 <div class="connector-filters table-panel-actions" role="group" aria-label="Filtrar conectores">
 <button type="button" data-connector-view="individual" aria-pressed="{{ 'true' if connector_view == 'individual' else 'false' }}" class="{{ 'selected' if connector_view == 'individual' else '' }}">Individual</button>
 <span aria-hidden="true">|</span>
 <button type="button" data-connector-view="station" aria-pressed="{{ 'true' if connector_view == 'station' else 'false' }}" class="{{ 'selected' if connector_view == 'station' else '' }}">Estación</button>
 <span aria-hidden="true">|</span>
 <button type="button" data-connector-view="combined" aria-pressed="{{ 'true' if connector_view == 'combined' else 'false' }}" class="{{ 'selected' if connector_view == 'combined' else '' }}">Combinado</button>
-</div></div>{% if operational_filter %}<div class="operational-filter-summary" role="status"><strong>Filtro activo: {{ {'available': 'Disponibles', 'faults': 'Falla / no disponible', 'uncertain': 'Datos antiguos / otros'}[operational_filter] }}</strong><a href="{{ clear_operational_href }}">Quitar filtro</a></div>{% endif %}<p class="connector-scroll-hint" id="connector-scroll-hint" hidden>→ Más columnas</p><div class="scroll" tabindex="0" role="region" aria-label="Tabla de conectores" aria-describedby="connector-scroll-hint"><table><thead><tr><th>Ubicación</th><th>Cargador</th><th>Conector</th><th>Estado</th><th>Última conexión observada</th><th class="numeric">Potencia</th><th class="numeric">Energía</th><th class="numeric connector-charge-count">Cargas</th><th class="connector-last-charge">Última carga</th><th>Recibido</th></tr></thead><tbody>
+</div></div>{% if operational_filter %}<div class="operational-filter-summary" role="status"><strong>Filtro activo: {{ {'available': 'Disponibles', 'faults': 'Falla / no disponible', 'uncertain': 'Datos antiguos / otros'}[operational_filter] }}</strong><a href="{{ clear_operational_href }}">Quitar filtro</a></div>{% endif %}<p class="connector-scroll-hint" id="connector-scroll-hint" hidden>→ Más columnas</p><div class="scroll" tabindex="0" role="region" aria-label="Tabla de conectores" aria-describedby="connector-scroll-hint"><table><thead><tr><th>Ubicación</th><th>Cargador</th><th>Conector</th><th>Estado</th><th>Conectado</th><th class="numeric">Potencia</th><th class="numeric">Energía</th><th class="numeric connector-charge-count">Cargas</th><th class="connector-last-charge">Última carga</th><th>Recibido</th></tr></thead><tbody>
 {% for c in connector_rows %}{% set session_href = ("/transactions/" ~ (c.source_id|urlencode) ~ "/" ~ (c.charger_id|urlencode) ~ "/" ~ (c.active_transaction_id|string) ~ "?tz=" ~ (timezone|urlencode) ~ "&return_to=" ~ (("/?" ~ (request.url.query if request is defined else '') ~ "#transactions")|urlencode)) if c.active_transaction_id is not none else none %}
 <tr><td data-label="Ubicación">{{ c.location if c.location != c.source_id else "—" }}</td><td data-label="Cargador" class="charger-identity">
 <a class="charger-session-link" href="/chargers/{{ c.source_id|urlencode }}/{{ c.charger_id|urlencode }}?tz={{ timezone|urlencode }}" aria-label="Ver cargador {{ c.charger_id }}">{{ c.charger_id }}</a>
 </td><td data-label="Conector"><a class="charger-session-link" href="/connectors/{{ c.source_id|urlencode }}/{{ c.charger_id|urlencode }}/{{ c.connector_id }}?tz={{ timezone|urlencode }}" aria-label="Ver conector {{ c.connector_id }} del cargador {{ c.charger_id }}">{{ c.connector_id }}</a></td>
 <td data-label="Estado"><span class="connector-status-content">{% set state = (c.status or "")|lower %}{% set discrepancy = c.status_discrepancy_badge %}{% if session_href %}<a class="status-session-link" href="{{ session_href }}" aria-label="{{ 'Ver última sesión informada, sin confirmación reciente' if c.stale else 'Ver carga actual' }} desde el estado del cargador {{ c.charger_id }}, conector {{ c.connector_id }}">{% endif %}<span class="status {% if discrepancy == 'Warning' %}status--warn{% elif discrepancy == 'Failed' %}status--off{% elif c.stale and state in ['available', 'finishing', 'charging'] %}status--historic{% elif state == 'charging' %}status--active{% elif state in ['available', 'finishing'] %}status--ok{% elif state in ['preparing', 'suspendedev', 'suspendedevse'] %}status--warn{% elif state in ['faulted', 'unavailable'] %}status--off{% endif %}"{% if discrepancy %} title="Estación C0: {{ 'Available' if discrepancy == 'Warning' else 'Faulted' }} · Conector C{{ c.connector_id }}: {{ c.status }}" aria-label="{{ discrepancy|status_label }} ({{ discrepancy }}). Estación C0: {{ 'Available' if discrepancy == 'Warning' else 'Faulted' }}; conector C{{ c.connector_id }}: {{ c.status }}"{% else %} title="{{ c.status or 'Desconocido' }}"{% endif %}>{{ (discrepancy or c.status)|status_label }}</span>{% if session_href %}</a>{% endif %}{% if c.status_time_unknown %} <span class="status status--historic">Estado sin fecha</span>{% endif %}
 {% if not session_href and state == "charging" and c.connector_id != 0 %}<span class="current-session-pending">Transacción aún no disponible</span>{% endif %}</span></td>
-<td data-label="Última conexión observada"><span class="status {{ 'status--warn' if not c.connection_fresh else ('status--ok' if c.connected else 'status--off') }}" title="{{ "Conexión observada por el CSMS; no es una prueba de red en tiempo real" if c.connection_fresh else "Sin evidencia vigente de conexión del cargador" }}">{{ "Desconocido" if not c.connection_fresh else "Sí" if c.connected is sameas true else "No" }}</span><span class="telemetry-age {{ 'muted' if c.source_freshness == 'fresh' else 'stale' }}">Reporte del origen: {{ c.source_age|age_label }} · {{ {'fresh':'Reciente','old':'Antiguo','unknown':'Desconocido'}[c.source_freshness] }}</span><span class="telemetry-age {{ 'muted' if c.activity_freshness == 'fresh' else 'stale' }}">Actividad del cargador: {{ c.activity_age|age_label }} · {{ {'fresh':'Reciente','old':'Antigua','unknown':'Desconocida'}[c.activity_freshness] }}</span></td>
+<td data-label="Conectado">
+
+<button class="telemetry-trigger" type="button" aria-haspopup="dialog" aria-controls="connector-telemetry" aria-label="Detalles de telemetría del cargador {{ c.charger_id }}, conector {{ c.connector_id }}"
+  data-source-age="{{ c.source_age|age_label }} · {{ {'fresh':'Reciente','old':'Antiguo','unknown':'Desconocido'}[c.source_freshness] }}"
+  data-activity-age="{{ c.activity_age|age_label }} · {{ {'fresh':'Reciente','old':'Antigua','unknown':'Desconocida'}[c.activity_freshness] }}"
+  data-status-age="{{ c.status_age|age_label }}">
+<span class="status {{ 'status--warn' if not c.connection_fresh else ('status--ok' if c.connected else 'status--off') }}" title="{{ 'Conexión observada por el CSMS; no es una prueba de red en tiempo real' if c.connection_fresh else 'Sin evidencia vigente de conexión del cargador' }}">{{ 'Sin datos' if not c.connection_fresh else 'Sí' if c.connected is sameas true else 'No' }}</span><span class="telemetry-icon" aria-hidden="true">ⓘ</span></button>
+</td>
 <td data-label="Potencia" class="numeric"><span class="connector-power">{% if c.power_fresh and c.power_w is not none %}{{ "%.2f"|format(c.power_w / 1000) }} kW <span class="note muted" title="Power.Active.Import: medición reciente">medida</span>{% elif c.rated_power_w is defined and c.rated_power_w is not none %}{{ "%.2f"|format(c.rated_power_w / 1000) }} kW <span class="note muted" title="{{ 'Capacidad nominal del cargador, compartida; no es potencia medida' if c.connector_id == 0 or c.rating_scope == 'charger' else 'Capacidad nominal específica del conector; no es potencia medida' }}">nominal</span>{% else %}—{% endif %}</span></td>
-<td data-label="Medidor" class="numeric">{% set displayed_energy_wh = c.aggregate_energy_wh if c.connector_id == 0 and c.aggregate_energy_wh is defined else c.energy_wh %}{{ "%.2f"|format(displayed_energy_wh / 1000) ~ " kWh" if displayed_energy_wh is not none else "—" }}</td><td class="numeric connector-charge-count" data-label="Cargas">{{ c.charge_count|default(0) }}</td><td class="connector-last-charge" data-label="Última carga">{{ c.last_charge_at|display_date(timezone) if c.last_charge_at else "—" }}</td><td data-label="Recibido">{{ c.status_observed_at|display_date(timezone) if not c.status_time_unknown else "Desconocido" }}<span class="telemetry-age muted">Último estado: {{ c.status_age|age_label }}</span></td></tr>
+<td data-label="Medidor" class="numeric">{% set displayed_energy_wh = c.aggregate_energy_wh if c.connector_id == 0 and c.aggregate_energy_wh is defined else c.energy_wh %}{{ "%.2f"|format(displayed_energy_wh / 1000) ~ " kWh" if displayed_energy_wh is not none else "—" }}</td><td class="numeric connector-charge-count" data-label="Cargas">{{ c.charge_count|default(0) }}</td><td class="connector-last-charge" data-label="Última carga">{{ c.last_charge_at|display_date(timezone) if c.last_charge_at else "—" }}</td><td data-label="Recibido" class="connector-received">{% if not c.status_time_unknown %}{% set stamp = c.status_observed_at|display_date(timezone) %}<span class="status-timestamp status-timestamp--desktop" title="Fecha del último estado informado por el cargador">{{ stamp }}</span><span class="status-timestamp status-timestamp--mobile" title="{{ stamp }}">{{ stamp[8:10] }}/{{ stamp[5:7] }} {{ stamp[11:16] }}</span>{% else %}Sin fecha{% endif %}</td></tr>
 {% else %}<tr><td class="empty" colspan="10">{{ "Sin resultados" if filter or operational_filter else "Sin conectores registrados" }}</td></tr>{% endfor %}</tbody></table></div>
 </section>
 <section class="transactions-panel" id="transactions"><div class="transactions-heading table-panel-heading"><div class="panel-heading"><h2>Sesiones de carga</h2>{{ panel_help('Sesiones de carga', 'En curso: sesiones activas; Exitosas: energía final positiva; Fallidas: energía final cero. Sin energía final conocida, no se clasifican como exitosas ni fallidas. SoC: primera y última lectura recibidas, no necesariamente al cierre. La energía en vivo es estimada.') }}</div>
@@ -390,6 +409,13 @@ header{align-items:start;gap:.65rem}
   <p id="panel-help-description"></p>
 </dialog>
 
+<dialog id="connector-telemetry" class="telemetry-dialog" aria-labelledby="connector-telemetry-title">
+  <h2 id="connector-telemetry-title">Detalles de telemetría</h2>
+  <dl><dt>Reporte del origen</dt><dd data-telemetry-value="sourceAge"></dd>
+      <dt>Actividad del cargador</dt><dd data-telemetry-value="activityAge"></dd>
+      <dt>Último estado</dt><dd data-telemetry-value="statusAge"></dd></dl>
+  <form method="dialog"><button type="submit" autofocus>Cerrar</button></form>
+</dialog>
 <script>
 (() => {
   // Hover-capable desktop uses a tooltip; touch/compact screens use a modal.
@@ -546,6 +572,21 @@ header{align-items:start;gap:.65rem}
     window.addEventListener("resize", updateConnectorHint);
     updateConnectorHint();
   }
+  const telemetry = document.getElementById("connector-telemetry");
+  let telemetryTrigger = null;
+  connectorRegion?.addEventListener("click", (event) => {
+    const button = event.target.closest(".telemetry-trigger");
+    if (!button || telemetry.open) return;
+    telemetryTrigger = button;
+    for (const field of telemetry.querySelectorAll("[data-telemetry-value]")) {
+      field.textContent = button.dataset[field.dataset.telemetryValue];
+    }
+    telemetry.showModal();
+  });
+  telemetry.addEventListener("close", () => {
+    telemetryTrigger?.focus({preventScroll: true});
+    telemetryTrigger = null;
+  });
   // Refresh data in place. Never navigate, replace table scroll containers,
   // or disturb filters, focused controls or scroll positions.
   // The existing GET route applies the same source permissions and URL filters.
@@ -564,7 +605,8 @@ header{align-items:start;gap:.65rem}
         const current = document.querySelector(selector);
         const next = fresh.querySelector(selector);
         if (current && next && current.innerHTML !== next.innerHTML &&
-            !current.contains(document.activeElement)) {
+            !current.contains(document.activeElement) &&
+            !(telemetry.open && current.contains(telemetryTrigger))) {
           current.innerHTML = next.innerHTML;
         }
       };

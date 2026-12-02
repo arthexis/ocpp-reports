@@ -71,7 +71,7 @@ def test_d3_filters_sources_and_orders_by_activity(tmp_path):
     assert 'name="location"' not in page.text
     assert 'name="date_from"' not in page.text
     assert 'name="date_to"' not in page.text
-    assert 'id="reset-filters"' in page.text
+    assert 'id="reset-filters"' not in page.text
     assert 'type="submit"' in page.text
     assert "cp-2" not in page.text
 

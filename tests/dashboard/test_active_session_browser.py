@@ -400,7 +400,7 @@ def test_offline_chromium_mobile_profile_and_connector_grid(tmp_path):
                 assert second["width"] >= first["width"] * 1.8, (width, first, second)
                 # Left now holds the former right-hand fields; each group's row order is unchanged.
                 left = ("Ubicación", "Cargador", "Estado", "Medidor")
-                right = ("Conector", "Potencia", "Última conexión observada", "Recibido")
+                right = ("Conector", "Potencia", "Conectado", "Recibido")
                 for row, (left_name, right_name) in enumerate(zip(left, right)):
                     left_box = card.locator(f'td[data-label="{left_name}"]').bounding_box()
                     right_box = card.locator(f'td[data-label="{right_name}"]').bounding_box()
@@ -655,7 +655,7 @@ def test_offline_chromium_tablet_header_and_compact_tables(tmp_path):
                 assert page.locator("#transaction-history-help").count() == 0
                 assert page.locator(".connectors-panel th").all_inner_texts() == [
                     "Ubicación", "Cargador", "Conector", "Estado",
-                    "Última conexión observada", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
+                    "Conectado", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
                 if 521 <= width <= 1100:
                     search = page.locator("#dashboard-search").bounding_box()
                     profile = page.locator(".profile-menu summary").bounding_box()
@@ -878,8 +878,11 @@ def test_charger_event_action_expands_in_same_table_row_offline(tmp_path):
                 page.goto("http://reports.test/chargers/a/same?tz=UTC", wait_until="load")
                 assert page.locator(".events-table .event-summary-row").count() == 1
                 assert page.locator(".events-table .event-expand-row:visible").count() == 0
-                assert page.locator(".events-table .event-group summary").inner_text() == "BootNotification"
                 summary = page.locator(".events-table .event-group summary").first
+                assert summary.locator(".event-group-label").inner_text() == "BootNotification"
+                assert summary.locator(".event-group-chevron").is_visible()
+                assert summary.locator(".event-group-size").inner_text() == "(1)"
+                assert "1 registros" in summary.get_attribute("aria-label")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
                 if mobile:
                     assert page.locator(".events-table .event-id").first.is_hidden()
@@ -1355,5 +1358,74 @@ def test_rfid_history_freeze_acceptance_offline(tmp_path):
                     'a[href^="/transactions/local/"]').count() == 0
             finally:
                 remote_context.close()
+        finally:
+            browser.close()
+
+def test_connector_telemetry_stays_compact_and_accessible(
+        dashboard_client_factory, dashboard_snapshot_factory):
+    playwright = pytest.importorskip("playwright.sync_api")
+    data = dashboard_snapshot_factory(last_activity_age_seconds=8)
+    data["connectors"][0].update(
+        charger_id="SYNTHETIC0824110052X0124", location="Synthetic Calzada",
+        energy_wh=108354360, rated_power_w=150000)
+    # Use a long age and missing activity on another connector; neither may
+    # change the intrinsic width of the connection or timestamp cells.
+    data["connectors"].append({
+        **data["connectors"][0], "connector_id": 2, "connected": None,
+        "last_activity_at": None,
+    })
+    client = dashboard_client_factory(data)
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        try:
+            for width in (1440, 1366, 1024, 390, 360):
+                mobile = width <= 520
+                context = browser.new_context(
+                    viewport={"width": width, "height": 844},
+                    is_mobile=mobile, has_touch=mobile, locale="es-MX")
+                page = context.new_page()
+                counts = {"GET": 0}
+                page.route("**/*", _offline_route(client, counts))
+                page.clock.install()
+                page.goto("http://reports.test/?tz=UTC", wait_until="load")
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth + 2"), width
+                assert page.locator("#connectors .scroll").evaluate(
+                    "(el) => el.scrollWidth <= el.clientWidth + 2"), width
+                badges = page.locator('td[data-label="Conectado"] .status')
+                assert badges.all_inner_texts() == ["Sí", "Sin datos"]
+                assert page.locator(".connector-received .status-timestamp:visible").count() == (0 if width == 1024 else 2)
+                if width >= 1366:
+                    conn = page.get_by_text("Conectado", exact=True).first
+                    assert conn.bounding_box()["width"] <= 150, width
+                    assert page.locator("#connectors tbody tr").first.bounding_box()["height"] < 90
+                trigger = page.get_by_role("button", name=(
+                    "Detalles de telemetría del cargador SYNTHETIC0824110052X0124, conector 2"))
+                dialog = page.get_by_role("dialog", name="Detalles de telemetría")
+                if mobile:
+                    trigger.tap()
+                else:
+                    trigger.focus()
+                    trigger.press("Enter")
+                assert dialog.is_visible(), width
+                assert "Sin fecha válida" in dialog.inner_text()
+                assert "Hace 2 d" in dialog.inner_text()
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth + 2"), width
+                if width == 1366:
+                    focus_before = page.evaluate("document.activeElement.textContent")
+                    before = counts["GET"]
+                    with page.expect_response(lambda r: r.request.resource_type == "fetch"):
+                        page.clock.run_for(5100)
+                    assert counts["GET"] > before
+                    assert dialog.is_visible()
+                    assert page.evaluate("document.activeElement.textContent") == focus_before
+                if mobile:
+                    dialog.get_by_role("button", name="Cerrar").tap()
+                else:
+                    page.keyboard.press("Escape")
+                assert not dialog.is_visible()
+                assert trigger.evaluate("(el) => el === document.activeElement")
+                context.close()
         finally:
             browser.close()
