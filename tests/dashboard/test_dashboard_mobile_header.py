@@ -29,7 +29,7 @@ def test_mobile_filter_profile_share_row_and_connector_cards_use_two_columns(das
     assert ".connectors-panel tbody tr{display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,.68fr)" in mobile
     for row, name in enumerate(("Ubicación", "Cargador", "Estado", "Medidor"), 1):
         assert f'.connectors-panel td[data-label="{name}"]{{grid-area:{row}/1' in mobile
-    for row, name in enumerate(("Conector", "Potencia", "Conectado", "Recibido"), 1):
+    for row, name in enumerate(("Conector", "Potencia", "Conexión", "Recibido"), 1):
         assert f'.connectors-panel td[data-label="{name}"]{{grid-area:{row}/2' in mobile
     assert ".connectors-panel td{display:flex;flex-direction:column;" in mobile
     assert ".connectors-panel td.empty{grid-column:1/-1;grid-row:auto}" in mobile
