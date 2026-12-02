@@ -400,7 +400,7 @@ def test_offline_chromium_mobile_profile_and_connector_grid(tmp_path):
                 assert second["width"] >= first["width"] * 1.8, (width, first, second)
                 # Left now holds the former right-hand fields; each group's row order is unchanged.
                 left = ("Ubicación", "Cargador", "Estado", "Medidor")
-                right = ("Conector", "Potencia", "Conectado", "Recibido")
+                right = ("Conector", "Potencia", "Conexión", "Recibido")
                 for row, (left_name, right_name) in enumerate(zip(left, right)):
                     left_box = card.locator(f'td[data-label="{left_name}"]').bounding_box()
                     right_box = card.locator(f'td[data-label="{right_name}"]').bounding_box()
@@ -655,7 +655,7 @@ def test_offline_chromium_tablet_header_and_compact_tables(tmp_path):
                 assert page.locator("#transaction-history-help").count() == 0
                 assert page.locator(".connectors-panel th").all_inner_texts() == [
                     "Ubicación", "Cargador", "Conector", "Estado",
-                    "Conectado", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
+                    "Conexión", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
                 if 521 <= width <= 1100:
                     search = page.locator("#dashboard-search").bounding_box()
                     profile = page.locator(".profile-menu summary").bounding_box()
@@ -1361,7 +1361,7 @@ def test_rfid_history_freeze_acceptance_offline(tmp_path):
         finally:
             browser.close()
 
-def test_connector_telemetry_stays_compact_and_accessible(
+def test_connector_connection_and_timestamp_stay_compact(
         dashboard_client_factory, dashboard_snapshot_factory):
     playwright = pytest.importorskip("playwright.sync_api")
     data = dashboard_snapshot_factory(last_activity_age_seconds=8)
@@ -1392,40 +1392,18 @@ def test_connector_telemetry_stays_compact_and_accessible(
                     "document.documentElement.scrollWidth <= innerWidth + 2"), width
                 assert page.locator("#connectors .scroll").evaluate(
                     "(el) => el.scrollWidth <= el.clientWidth + 2"), width
-                badges = page.locator('td[data-label="Conectado"] .status')
-                assert badges.all_inner_texts() == ["Sí", "Sin datos"]
+                badges = page.locator('td[data-label="Conexión"] .status')
+                assert badges.all_inner_texts() == ["Sí", "—"]
                 assert page.locator(".connector-received .status-timestamp:visible").count() == (0 if width == 1024 else 2)
                 if width >= 1366:
-                    conn = page.get_by_text("Conectado", exact=True).first
+                    conn = page.get_by_text("Conexión", exact=True).first
                     assert conn.bounding_box()["width"] <= 150, width
                     assert page.locator("#connectors tbody tr").first.bounding_box()["height"] < 90
-                trigger = page.get_by_role("button", name=(
-                    "Detalles de telemetría del cargador SYNTHETIC0824110052X0124, conector 2"))
-                dialog = page.get_by_role("dialog", name="Detalles de telemetría")
-                if mobile:
-                    trigger.tap()
-                else:
-                    trigger.focus()
-                    trigger.press("Enter")
-                assert dialog.is_visible(), width
-                assert "Sin fecha válida" in dialog.inner_text()
-                assert "Hace 2 d" in dialog.inner_text()
-                assert page.evaluate(
-                    "document.documentElement.scrollWidth <= innerWidth + 2"), width
-                if width == 1366:
-                    focus_before = page.evaluate("document.activeElement.textContent")
-                    before = counts["GET"]
-                    with page.expect_response(lambda r: r.request.resource_type == "fetch"):
-                        page.clock.run_for(5100)
-                    assert counts["GET"] > before
-                    assert dialog.is_visible()
-                    assert page.evaluate("document.activeElement.textContent") == focus_before
-                if mobile:
-                    dialog.get_by_role("button", name="Cerrar").tap()
-                else:
-                    page.keyboard.press("Escape")
-                assert not dialog.is_visible()
-                assert trigger.evaluate("(el) => el === document.activeElement")
+                assert not page.locator("#connector-telemetry").count()
+                assert not page.locator('td[data-label="Conexión"] button').count()
+                for receipt in page.locator('.connector-received:visible').all_inner_texts():
+                    assert "Hace" not in receipt and "Último estado" not in receipt
+                    assert len(receipt.splitlines()) == 1
                 context.close()
         finally:
             browser.close()
