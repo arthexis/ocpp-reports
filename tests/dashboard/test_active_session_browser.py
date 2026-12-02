@@ -878,8 +878,11 @@ def test_charger_event_action_expands_in_same_table_row_offline(tmp_path):
                 page.goto("http://reports.test/chargers/a/same?tz=UTC", wait_until="load")
                 assert page.locator(".events-table .event-summary-row").count() == 1
                 assert page.locator(".events-table .event-expand-row:visible").count() == 0
-                assert page.locator(".events-table .event-group summary").inner_text() == "BootNotification"
                 summary = page.locator(".events-table .event-group summary").first
+                assert summary.locator(".event-group-label").inner_text() == "BootNotification"
+                assert summary.locator(".event-group-chevron").is_visible()
+                assert summary.locator(".event-group-size").inner_text() == "(1)"
+                assert "1 registros" in summary.get_attribute("aria-label")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
                 if mobile:
                     assert page.locator(".events-table .event-id").first.is_hidden()
