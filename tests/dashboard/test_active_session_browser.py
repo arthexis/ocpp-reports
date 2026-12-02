@@ -399,7 +399,7 @@ def test_offline_chromium_mobile_profile_and_connector_grid(tmp_path):
                 assert second["width"] >= first["width"] * 1.8, (width, first, second)
                 # Left now holds the former right-hand fields; each group's row order is unchanged.
                 left = ("Ubicación", "Cargador", "Estado", "Medidor")
-                right = ("Conector", "Potencia", "Conectado", "Recibido")
+                right = ("Conector", "Potencia", "Última conexión observada", "Recibido")
                 for row, (left_name, right_name) in enumerate(zip(left, right)):
                     left_box = card.locator(f'td[data-label="{left_name}"]').bounding_box()
                     right_box = card.locator(f'td[data-label="{right_name}"]').bounding_box()
@@ -654,7 +654,7 @@ def test_offline_chromium_tablet_header_and_compact_tables(tmp_path):
                 assert page.locator("#transaction-history-help").count() == 0
                 assert page.locator(".connectors-panel th").all_inner_texts() == [
                     "Ubicación", "Cargador", "Conector", "Estado",
-                    "Conectado", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
+                    "Última conexión observada", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
                 if 521 <= width <= 1100:
                     search = page.locator("#dashboard-search").bounding_box()
                     profile = page.locator(".profile-menu summary").bounding_box()

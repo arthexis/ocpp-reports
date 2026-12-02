@@ -71,7 +71,7 @@ def test_connector_mode_respects_other_filters_and_authorization(monkeypatch, tm
     assert 'next.searchParams.set("connector_view", button.dataset.connectorView)' in page.text
     assert client.get("/?source_id=site-b&connector_view=station").status_code == 403
     assert _ids(client.get("/?filter=garage%20a&connector_view=station").text) == [0]
-    assert "Sin conectores registrados" in client.get("/?filter=missing&connector_view=station").text
+    assert "Sin resultados" in client.get("/?filter=missing&connector_view=station").text
 
 
 def test_directional_discrepancy_badges_are_single_and_colored(monkeypatch, tmp_path):
@@ -107,15 +107,15 @@ def test_directional_discrepancy_badges_are_single_and_colored(monkeypatch, tmp_
     html = client.get("/?connector_view=individual").text
 
     badges = [node for node in DashboardHTML(html).status_badges()
-              if node["text"].strip() in {"Warning", "Failed", "Available"}]
+              if node["text"].strip() in {"Advertencia", "Falla", "Disponible"}]
     assert len(badges) == 3
     warning, failed, available = badges
-    assert warning["text"].strip() == "Warning" and "status--warn" in warning["attrs"].get("class", "")
+    assert warning["text"].strip() == "Advertencia" and "status--warn" in warning["attrs"].get("class", "")
     assert "C0: Available" in warning["attrs"].get("title", "") and "C1: Faulted" in warning["attrs"].get("title", "")
     assert "Warning" in warning["attrs"].get("aria-label", "")
-    assert failed["text"].strip() == "Failed" and "status--off" in failed["attrs"].get("class", "")
+    assert failed["text"].strip() == "Falla" and "status--off" in failed["attrs"].get("class", "")
     assert "C0: Faulted" in failed["attrs"].get("title", "") and "C1: Available" in failed["attrs"].get("title", "")
-    assert available["text"].strip() == "Available" and "status--ok" in available["attrs"].get("class", "")
+    assert available["text"].strip() == "Disponible" and "status--ok" in available["attrs"].get("class", "")
     assert "Discrepancia con estación" not in html
     # API remains evidence-only; the presentation badge is not persisted.
     assert all("status_discrepancy_badge" not in row

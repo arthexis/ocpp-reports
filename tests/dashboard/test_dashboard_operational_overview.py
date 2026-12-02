@@ -30,11 +30,11 @@ def test_status_first_and_historic_fault_not_hidden(monkeypatch, tmp_path):
     html = response.text
     assert html.index('id="dashboard-filters"') < html.index('id="content"')
     assert html.index('id="operations-heading"') < html.index('id="connectors"')
-    assert 'type="submit"' not in html
-    assert 'setTimeout(apply, 650)' in html
+    assert 'type="submit"' in html
+    assert 'setTimeout(apply, 650)' not in html
     assert 'name="filter"' in html and 'name="location"' not in html
     assert 'name="status"' not in html and 'name="date_from"' not in html
-    assert 'name="date_to"' not in html and 'id="reset-filters"' not in html
+    assert 'name="date_to"' not in html and 'id="reset-filters"' in html
     assert html.index('id="connectors"') < html.index('id="rfid-cards"')
     card_classes = ["operational-card--available", "operational-card--charging",
                     "operational-card--fault", "operational-card--uncertain"]
@@ -42,7 +42,7 @@ def test_status_first_and_historic_fault_not_hidden(monkeypatch, tmp_path):
     assert card_positions == sorted(card_positions)
     for name, border in zip(card_classes, ("#19975b", "#1976e9", "#b94d4d", "#dba520")):
         assert "." + name + "{border-left:4px solid " + border + "}" in html
-    assert 'href="#connectors"' in html
+    assert 'operational_filter=faults#connectors' in html
     assert 'data-label="Snapshot recibido"' not in html
     assert '<th>Snapshot recibido</th>' not in html
     assert 'Estado reportado' not in html
@@ -143,7 +143,7 @@ def test_status_cards_render_station_and_connector_totals(monkeypatch, tmp_path)
     client = TestClient(web.create_app(tmp_path / "unused"))
     for view in ("combined", "station", "individual"):
         html = client.get("/?connector_view=" + view).text
-        assert 'class="operational-card operational-card--available" href="#connectors"><strong>1 (2)</strong>' in html
+        assert 'class="operational-card operational-card--available" href="/?connector_view=' + view + '&amp;operational_filter=available#connectors"><strong>1 (2)</strong>' in html
         assert 'class="operational-card operational-card--charging"' in html
         assert "tx_view=active" in html
         assert "<strong>0 (0)</strong><span>Cargando</span>" in html
@@ -213,3 +213,53 @@ def test_missing_or_invalid_original_status_time_is_unknown(monkeypatch, tmp_pat
     for bad in ("not-a-time", "2026-10-29T15:35:00"):
         source["connectors"][0]["status_observed_at"] = bad
         assert ">Estado sin fecha</span>" in client.get("/").text
+
+
+def test_operational_filter_matches_faulty_connector_even_with_zero_faulty_stations(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+    from urllib.parse import urlencode
+    from tests.dashboard_html import DashboardHTML
+
+    now = datetime.now(timezone.utc).isoformat()
+    def data(*args, **kwargs):
+        return {
+            "sources": [{"source_id": "site-a", "last_ingested_at": now}],
+            "connectors": [
+                {"source_id": "site-a", "charger_id": "cp", "connector_id": cid,
+                 "status": status, "connected": True, "status_observed_at": now,
+                 "last_activity_at": now, "power_w": None, "energy_wh": None,
+                 "location": "Garage"}
+                for cid, status in ((0, "Available"), (1, "Faulted"))
+            ],
+            "transactions": [], "events": [],
+        }
+    monkeypatch.setattr(web, "snapshot", data)
+    client = TestClient(web.create_app(tmp_path / "unused", allowed_source_ids=("site-a",)))
+    url = "/?" + urlencode({"source_id": "site-a", "connector_view": "station",
+                           "operational_filter": "faults", "filter": "Garage", "tx_page": 1})
+    page = client.get(url)
+    assert page.status_code == 200
+    assert DashboardHTML(page.text).count("Falla / no disponible") == "0 (1)"
+    assert "Filtro activo: Falla / no disponible" in page.text
+    assert "Quitar filtro" in page.text
+    assert "Ver conector 1 del cargador cp" in page.text
+    assert "Ver conector 0 del cargador cp" not in page.text
+    assert 'title="Estación C0: Available · Conector C1: Faulted"' in page.text
+    assert "Advertencia" in page.text
+    assert "source_id=site-a" in page.text
+    assert client.get("/?source_id=other&operational_filter=faults").status_code == 403
+    assert client.get("/?operational_filter=invalid").status_code == 422
+
+
+def test_operational_destinations_share_count_categories():
+    rows = [
+        {"source_id": "a", "charger_id": "one", "connector_id": 0, "status": "Available"},
+        {"source_id": "a", "charger_id": "one", "connector_id": 1, "status": "Faulted"},
+        {"source_id": "b", "charger_id": "only", "connector_id": 0, "status": "Unavailable", "stale": True},
+        {"source_id": "a", "charger_id": "two", "connector_id": 1, "status": "Available"},
+    ]
+    counts = web._operational_status_counts(rows)
+    for category in ("available", "faults", "uncertain"):
+        destination = web._operational_destination(rows, category)
+        assert sum(r["connector_id"] != 0 for r in destination) == counts[category]["connectors"]
+    assert [(r["charger_id"], r["connector_id"]) for r in web._operational_destination(rows, "faults")] == [("one", 1), ("only", 0)]
