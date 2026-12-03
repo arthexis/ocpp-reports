@@ -1022,7 +1022,11 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 data = read(source_id, charger_id, 1, skip_events=True)
                 if not any(row.get("source_id") == source_id and row.get("charger_id") == charger_id
                            for row in (*data["connectors"], *data["transactions"])):
-                    raise HTTPException(404, "Diagnostics not found")
+                    # An event-only historical charger can still have an empty diagnostics page.
+                    events = event_groups_page(warehouse, source_id=source_id, charger_id=charger_id,
+                                               allowed_source_ids=allowed_source_ids, zone=zone, page=1)
+                    if not events["groups"]:
+                        raise HTTPException(404, "Diagnostics not found")
         except (OSError, ValueError, sqlite3.Error) as exc:
             raise HTTPException(503, "Diagnostic history unavailable") from exc
         return templates.TemplateResponse(

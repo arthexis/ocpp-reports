@@ -106,3 +106,56 @@ def test_unsafe_and_bounded_previews(tmp_path):
     path.write_bytes(b"x" * (PREVIEW_BYTES + 10))
     result = preview(path, "large.log", None, "")
     assert result["truncated"] and len(result["content"]) == PREVIEW_BYTES
+
+
+def test_archive_index_and_request_states_are_read_only(tmp_path):
+    from ocpp_reports.diagnostic_view import archive_record, history
+
+    root = tmp_path / "diag"
+    payload = package("zip")
+    receipt = store(root, "a", "same", "report.zip", io.BytesIO(payload))
+    digest = receipt["sha256"]
+    now = time.time()
+    with index(root) as conn:
+        for identifier, state, expires, sha, size in (
+            ("a", "pending", now-10, None, None),
+            ("b", "revoked", now+10, None, None),
+            ("c", "received", now+10, digest, len(payload)),
+            ("d", "pending", now+3600, None, None),
+        ):
+            conn.execute("""INSERT INTO upload_requests
+                (source,id,cp,capability_hash,expires,state,sha256,bytes)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                ("a", identifier*32, "same", identifier, expires, state, sha, size))
+    result = history(root, "a", "same", 1)
+    assert result["total"] == result["pending"] == 1
+    assert {item["state"] for item in result["requests"]} == {"expired", "revoked", "received", "pending"}
+    received = next(item for item in result["requests"] if item["state"] == "received")
+    assert received["has_archive"] and received["sha256"] == digest
+    assert "capability_hash" not in str(result)
+    with sqlite3.connect(root / "index.sqlite3") as conn:
+        assert conn.execute("SELECT state FROM upload_requests WHERE id=?", ("a"*32,)).fetchone()[0] == "pending"
+    record, path = archive_record(root, "a", "same", digest)
+    assert record["bytes"] == len(payload)
+    assert archive_record(root, "a", "unknown", digest) is None
+    path.unlink()
+    outside = tmp_path / "outside"
+    outside.write_bytes(payload)
+    path.symlink_to(outside)
+    with pytest.raises(ValueError, match="link"):
+        archive_record(root, "a", "same", digest)
+
+
+def test_unscoped_nonadministration_tenant_fails_closed(tmp_path, monkeypatch):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    root = tmp_path / "diagnostics"
+    store(root, "a", "same", "report.zip", io.BytesIO(package("zip")))
+    auth = str(tmp_path / "auth.sqlite")
+    provision(auth, "administrator", "test-password-long-enough", "admin", "tenant-a")
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_DATABASE", auth)
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_TENANT", "tenant-a")
+    app = create_app(db, diagnostics_root=root)
+    with _authenticated(app, "administrator") as client:
+        assert client.get("/chargers/a/same/diagnostics").status_code == 403
+        assert '/chargers/a/same/diagnostics' not in client.get("/chargers/a/same").text
