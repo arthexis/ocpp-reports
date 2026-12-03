@@ -51,15 +51,17 @@ main{padding:.65rem}.operations{padding:.8rem}.operations .note{font-size:.73rem
 /* Compact filters in the navigation/header, responsive without a separate panel. */
 header .brand{min-width:0}
 .header-filters{margin-left:auto;align-self:flex-start;align-items:flex-start;gap:.5rem}
-.header-filters label{display:flex;flex-direction:column;align-items:stretch;gap:.2rem;color:#d0dbe6;font-size:.75rem}
+.header-filters .search-field{display:flex;flex-direction:column;align-items:stretch;min-width:0}
+.header-filters .search-meta{display:flex;align-items:baseline;justify-content:space-between;gap:.35rem;color:#d0dbe6;font-size:.75rem;font-weight:600}
+.header-filters .filter-caption{display:block;min-width:0;flex:0 0 auto;font:inherit}
+.header-filters .search-meta>*{margin-top:.2rem}
 .header-filters input{width:155px;min-width:0;min-height:36px;font-size:.85rem;padding:.4rem .55rem}
-.header-filters .clear-filters{color:#e0ebfa;white-space:nowrap;padding:.35rem .2rem}
+.header-filters .search-meta .clear-filters{margin-left:auto;flex:0 1 auto;color:#e0ebfa;font:inherit;padding:0;text-align:right}
 @media(max-width:700px){
 header{align-items:start;gap:.65rem}
 .header-filters{margin:0;width:100%;flex-wrap:nowrap}
-.header-filters label{flex:1;min-width:0}
+.header-filters .search-field{flex:1;min-width:0}
 .header-filters input{width:100%}
-.header-filters .clear-filters{align-self:end}
 }
 
 /* Full-width transaction evidence; compact supporting operations below. */
@@ -84,14 +86,14 @@ header{align-items:start;gap:.65rem}
 .transactions-panel .scroll{max-width:100%}
 .transactions-panel .session-soc{white-space:nowrap}
 @media(max-width:1100px){.header-filters{width:100%;justify-content:start}.dashboard-grid{grid-template-columns:1fr}.dashboard-grid section,.dashboard-grid .connectors-panel,.dashboard-grid .transactions-panel,.dashboard-grid .events-panel,.dashboard-grid .rfid-panel,.dashboard-grid .users-panel{grid-column:1}}
-@media(max-width:700px){.header-filters{flex-wrap:wrap}.header-filters label{flex:1 1 100%}.header-filters .unified-filter{width:100%;min-width:0}.header-filters .filter-caption{display:none}}
+@media(max-width:700px){.header-filters{flex-wrap:wrap}.header-filters .search-field{flex:1 1 100%}.header-filters .unified-filter{width:100%;min-width:0}.header-filters .filter-caption{display:none}}
 /* Narrow phones: trim vertical chrome without reducing the search touch target. */
 @media(max-width:520px){
   header{padding:.5rem .9rem;gap:.3rem}
   header .brand{line-height:1.25}
   header .muted{line-height:1.3}
   .header-filters{gap:0;margin:0}
-  .header-filters label{gap:0}
+  .header-filters .search-meta>*{margin-top:0}
   .header-filters .unified-filter{font-size:.85rem;line-height:normal;min-height:44px}
 }
 
@@ -180,7 +182,7 @@ header{align-items:start;gap:.65rem}
 @media(max-width:520px){
   header .brand{flex:0 0 100%;width:100%}
   .header-filters{flex:1 1 0;width:auto;min-width:0;flex-wrap:nowrap}
-  .header-filters label{flex:1 1 0;min-width:0}
+  .header-filters .search-field{flex:1 1 0;min-width:0}
   .header-filters .unified-filter{width:100%;min-width:0}
   .profile-menu{flex:0 0 auto;margin-left:.15rem}
   .profile-menu summary{min-width:44px;min-height:44px}
@@ -217,7 +219,7 @@ header{align-items:start;gap:.65rem}
 @media(min-width:521px) and (max-width:1100px){
   header .brand{flex:0 0 100%;width:100%}
   header .header-filters{flex:1 1 0;width:auto;min-width:0;margin:0;flex-wrap:nowrap;align-items:flex-start}
-  header .header-filters label{flex:1 1 0;min-width:0}
+  header .header-filters .search-field{flex:1 1 0;min-width:0}
   header .header-filters .unified-filter{width:100%;min-width:0}
   header .profile-menu{flex:0 0 auto;align-self:flex-start;margin-left:.25rem}
   header .profile-menu summary{min-width:44px;min-height:44px}
@@ -269,7 +271,7 @@ header{align-items:start;gap:.65rem}
 }
 /* Explicit search actions remain in the header without shrinking the input below its minimum. */
 .header-filters .search-actions{display:flex;align-items:center;gap:.25rem;flex:0 0 auto}
-.header-filters .search-actions button,.header-filters .search-actions a{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:.35rem .5rem;font-size:.8rem;white-space:nowrap}
+.header-filters .search-actions button{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:.35rem .5rem;font-size:.8rem;white-space:nowrap}
 .header-filters .search-actions button{cursor:pointer;border-radius:6px}
 .operational-card .operational-counts{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .35rem;font-size:.82rem;line-height:1.1;font-weight:500}
 .operational-card .operational-counts span{white-space:nowrap;font-size:inherit}
@@ -291,9 +293,9 @@ header{align-items:start;gap:.65rem}
 }
 @media(max-width:1100px){
   header .header-filters{flex-wrap:wrap;gap:.25rem}
-  header .header-filters label{flex:1 1 100%}
+  header .header-filters .search-field{flex:1 1 100%}
   .header-filters .search-actions{flex:1 1 100%}
-  .header-filters .search-actions button,.header-filters .search-actions a{flex:1}
+  .header-filters .search-actions button{flex:1}
 }
 {% include "table_panel.css.j2" %}
 {% include "page_geometry.css.j2" %}
@@ -303,8 +305,9 @@ header{align-items:start;gap:.65rem}
 <span class="tz-picker"><select id="timezone-choice" aria-label="Zona horaria">{% for zone in timezones %}
 <option value="{{ zone }}" {{ 'selected' if timezone == zone else '' }}>{{ zone }}</option>{% endfor %}</select></span></div></div>
 <form id="dashboard-filters" class="filters header-filters" method="get" action="/" role="search" aria-label="Filtrar datos del dashboard">
-<label for="dashboard-search"><input id="dashboard-search" class="unified-filter" type="search" name="filter" value="{{ filter }}" placeholder="Cargador, ubicación o estado" autocomplete="off"><span class="filter-caption">Filtrar</span></label>
-<div class="search-actions"><button type="submit">Buscar</button>{% if filter %}<a id="reset-filters" class="clear-filters" href="{{ clear_search_href }}">Borrar búsqueda</a>{% endif %}</div>
+<div class="search-field"><input id="dashboard-search" class="unified-filter" type="search" name="filter" value="{{ filter }}" placeholder="Cargador, ubicación o estado" autocomplete="off" aria-label="Filtrar">
+<div class="search-meta"><label class="filter-caption" for="dashboard-search">Filtrar</label>{% if filter %}<a id="reset-filters" class="clear-filters" href="{{ clear_search_href }}">Borrar búsqueda</a>{% endif %}</div></div>
+<div class="search-actions"><button type="submit">Buscar</button></div>
 <input type="hidden" name="tz" id="timezone-value" value="{{ timezone }}">
 <input type="hidden" name="tx_view" value="{{ tx_view }}">
 <input type="hidden" name="connector_view" value="{{ connector_view }}">

@@ -1440,3 +1440,48 @@ def test_status_cards_are_summaries_with_large_counts(
                 page.close()
         finally:
             browser.close()
+
+
+def test_offline_chromium_clear_search_caption_alignment(tmp_path):
+    """Clear search lives on the caption row, not in the submit-button group."""
+    playwright = pytest.importorskip("playwright.sync_api")
+    db_path = tmp_path / "synthetic-search.sqlite"
+    _seed(db_path)
+    client = TestClient(create_app(db_path, allowed_source_ids=("a",)))
+
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        try:
+            for width in (390, 850, 1920):
+                context = browser.new_context(viewport={"width": width, "height": 900})
+                page = context.new_page()
+                page.route("**/*", _offline_route(client, {"GET": 0}))
+                page.clock.install()
+                page.goto("http://reports.test/?filter=cp", wait_until="load")
+                field = page.locator("#dashboard-search")
+                caption = page.locator(".filter-caption")
+                clear = page.locator("#reset-filters")
+                submit = page.locator(".search-actions button")
+                assert field.input_value() == "cp"
+                assert clear.is_visible() and submit.is_visible()
+                field_box = field.bounding_box()
+                clear_box = clear.bounding_box()
+                assert clear_box["y"] >= field_box["y"] + field_box["height"] - 1
+                assert abs(clear_box["x"] + clear_box["width"]
+                           - field_box["x"] - field_box["width"]) <= 1
+                if width > 700:
+                    caption_box = caption.bounding_box()
+                    assert abs(caption_box["y"] - clear_box["y"]) <= 1
+                    assert abs(caption_box["x"] - field_box["x"]) <= 1
+                    for prop in ("fontSize", "fontWeight"):
+                        assert caption.evaluate(f"el => getComputedStyle(el).{prop}") == clear.evaluate(
+                            f"el => getComputedStyle(el).{prop}")
+                else:
+                    assert not caption.is_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2")
+                clear.click()
+                assert field.input_value() == ""
+                assert clear.count() == 0
+                context.close()
+        finally:
+            browser.close()
