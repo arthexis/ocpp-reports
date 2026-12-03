@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagnósticos · {{ charger_id }} · {{ title }}</title>
+{% include "favicon_links.html.j2" %}
+{% from "detail_header.html.j2" import detail_header %}
+<style>
+{% include "detail_header.css.j2" %}
+{% include "detail_page.css.j2" %}
+section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1rem;margin-bottom:1rem;min-width:0}
+h1,h2{margin:.2rem 0 .7rem;font-size:1.15rem;overflow-wrap:anywhere}
+.muted{color:var(--muted);font-size:.85rem;overflow-wrap:anywhere}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.7rem;margin:1rem 0}
+.stat{padding:.65rem;border:1px solid var(--line);border-radius:8px;min-width:0}
+.stat strong{display:block;overflow-wrap:anywhere}
+.scroll{overflow:auto;max-width:100%}table{width:100%;border-collapse:collapse;font-size:.86rem}
+th,td{text-align:left;border-bottom:1px solid var(--line);padding:.6rem;overflow-wrap:anywhere;vertical-align:top}
+th{color:var(--muted)}.actions{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center}
+.pages{display:flex;gap:.8rem;flex-wrap:wrap;margin-top:1rem}
+.controls{display:flex;gap:.6rem;align-items:end;flex-wrap:wrap;margin:1rem 0}
+.controls label{display:flex;flex-direction:column;gap:.3rem;min-width:0;flex:1}
+input,select,button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:.6rem;min-width:0;max-width:100%;min-height:44px}
+button{background:var(--accent);color:var(--surface);cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;background:var(--bg);padding:.85rem;border:1px solid var(--line);border-radius:8px;font-size:.8rem}
+@media(max-width:520px){section{padding:.75rem}.controls label{flex:1 1 100%}th,td{padding:.45rem}}
+</style></head><body>
+{% set charger_url = '/chargers/' ~ (source_id|urlencode) ~ '/' ~ (charger_id|urlencode) %}
+{% set history_url = charger_url ~ '/diagnostics' %}
+{{ detail_header(title, history_url ~ '?tz=' ~ (timezone|urlencode), 'Diagnósticos', 'Diagnóstico · ' ~ charger_id, brand_image_url) }}
+<main><section><h1>{{ archive.filename }}</h1>
+<p class="muted">Recibido {{ archive.received_at|display_date(timezone) }} · {{ archive.bytes }} B</p>
+<p class="muted">SHA-256: {{ archive.sha256 }}</p>
+<a href="{{ history_url }}/{{ archive.sha256 }}/download?tz={{ timezone|urlencode }}">Descargar original</a></section>
+<section><h2>Explorador de archivos</h2>
+{% if members %}<form method="get" class="controls">
+<input type="hidden" name="tz" value="{{ timezone }}">
+<label>Archivo ({{ members|length }})<select name="member">{% for item in members %}<option value="{{ item.index }}" {% if selected and item.index == selected.index %}selected{% endif %}>{{ item.name }} · {{ item.bytes }} B</option>{% endfor %}</select></label>
+<label>Buscar en vista previa<input name="q" type="search" maxlength="200" value="{{ q }}" placeholder="Texto o error"></label>
+<button type="submit">Ver / buscar</button></form>{% endif %}
+{% if selected %}<h2>{{ selected.name }}</h2>{% endif %}
+{% if notice %}<p class="muted">{{ notice }}</p>{% else %}
+{% if truncated %}<p class="muted">Vista previa limitada a 128 KiB; la búsqueda no incluye el resto del archivo.</p>{% endif %}
+<pre tabindex="0" aria-label="Contenido del archivo">{{ content if content else 'Sin texto coincidente.' }}</pre>{% endif %}
+</section></main></body></html>

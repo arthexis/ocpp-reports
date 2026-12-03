@@ -26,6 +26,8 @@ from .dashboard_login import dashboard_account_directory, COOKIE
 from .dashboard_account_management import (AccountError, csrf_token, list_tenant_accounts,
     create_account, update_account, delete_account)
 from .dashboard_auth import Permission, authorized
+from .diagnostic_archive import DEFAULT_ARCHIVE
+from . import diagnostic_view
 from .site_metadata import (site_for_charger, editable_sites, editable_customers, save_site,
                             assign_site, hours_fields, DAYS, DAY_NAMES, hours_display)
 import sqlite3
@@ -420,7 +422,8 @@ def _status_label(value: object) -> str:
 def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | None = None,
                title: str = "OCPP Reports", timezones: tuple[str, ...] = ("UTC",),
                brand_image_url: str | None = None, csv_profile: str = "vendor",
-               dc_connector_file: str | Path = DEFAULT_PATH) -> FastAPI:
+               dc_connector_file: str | Path = DEFAULT_PATH,
+               diagnostics_root: str | Path = DEFAULT_ARCHIVE) -> FastAPI:
     if csv_profile not in CSV_PROFILES:
         raise ValueError("Unsupported charger CSV profile")
     if brand_image_url is not None:
@@ -451,6 +454,12 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             Permission.CONFIGURATION_VIEW,
             tenant_id=getattr(request.app.state, "dashboard_login_tenant", ""),
         )
+
+    def _can_view_diagnostics(request: Request) -> bool:
+        tenant = getattr(request.app.state, "dashboard_login_tenant", "")
+        return (authorized(getattr(request.state, "principal", None),
+                           Permission.DIAGNOSTICS_VIEW, tenant_id=tenant)
+                and (allowed_source_ids is not None or tenant == "administration"))
 
     def _can_view_site(request: Request) -> bool:
         """Integrated operators and admins may read scoped site contact data.
@@ -903,6 +912,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
              "tx_pages": pages, "event_groups": event_groups,
              "event_page": event_page, "event_has_next": event_has_next,
              "is_admin": is_admin, "has_config": has_config,
+             "has_diagnostics": connector_id is None and _can_view_diagnostics(request)
+                 and diagnostic_view.valid_identity(source_id, charger_id),
              "site_visible": site_visible, "site_admin": site_admin, "site_meta": site_meta},
             headers={"Cache-Control": "no-store"})
 
@@ -980,6 +991,79 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
              "page": page, "timezone": zone},
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
+
+    diagnostic_root = Path(diagnostics_root)
+    diagnostic_headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                          "Referrer-Policy": "no-referrer",
+                          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"}
+
+    def _diagnostic_scope(request, source_id, charger_id, tz):
+        if not _can_view_diagnostics(request):
+            raise HTTPException(403, "Diagnostics require an authenticated administrator")
+        if (not diagnostic_view.valid_identity(source_id, charger_id)
+                or allowed_source_ids is not None and source_id not in allowed_source_ids):
+            raise HTTPException(404, "Diagnostics not found")
+        zone = tz or zones[0]
+        if zone not in zones:
+            raise HTTPException(422, "Unsupported dashboard timezone")
+        return zone
+
+    def _diagnostic_context(source_id, charger_id, zone):
+        return {"title": title, "brand_image_url": brand_image_url,
+                "source_id": source_id, "charger_id": charger_id, "timezone": zone}
+
+    @app.get("/chargers/{source_id}/{charger_id}/diagnostics", response_class=HTMLResponse)
+    def charger_diagnostics(request: Request, source_id: str, charger_id: str,
+                            tz: str | None = None, page: int = Query(1, ge=1, le=1000)):
+        zone = _diagnostic_scope(request, source_id, charger_id, tz)
+        try:
+            result = diagnostic_view.history(diagnostic_root, source_id, charger_id, page)
+            if not result["total"] and not result["request_total"]:
+                data = read(source_id, charger_id, 1, skip_events=True)
+                if not any(row.get("source_id") == source_id and row.get("charger_id") == charger_id
+                           for row in (*data["connectors"], *data["transactions"])):
+                    raise HTTPException(404, "Diagnostics not found")
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Diagnostic history unavailable") from exc
+        return templates.TemplateResponse(
+            request, "charger_diagnostics.html.j2",
+            {**_diagnostic_context(source_id, charger_id, zone), **result, "page": page},
+            headers=diagnostic_headers)
+
+    def _diagnostic_archive(source_id, charger_id, digest):
+        try:
+            found = diagnostic_view.archive_record(diagnostic_root, source_id, charger_id, digest)
+            if found is None:
+                raise HTTPException(404, "Diagnostic archive not found")
+            return found
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            raise HTTPException(503, "Diagnostic archive unavailable") from exc
+
+    @app.get("/chargers/{source_id}/{charger_id}/diagnostics/{digest}", response_class=HTMLResponse)
+    def charger_diagnostic_view(request: Request, source_id: str, charger_id: str,
+                                digest: str, tz: str | None = None,
+                                member: int | None = Query(None, ge=0, le=4095),
+                                q: str = Query("", max_length=200)):
+        zone = _diagnostic_scope(request, source_id, charger_id, tz)
+        archive, path = _diagnostic_archive(source_id, charger_id, digest)
+        try:
+            view = diagnostic_view.preview(path, archive["filename"], member, q)
+        except IndexError:
+            raise HTTPException(404, "Diagnostic member not found") from None
+        return templates.TemplateResponse(
+            request, "diagnostic_view.html.j2",
+            {**_diagnostic_context(source_id, charger_id, zone), **view,
+             "archive": archive, "q": q},
+            headers=diagnostic_headers)
+
+    @app.get("/chargers/{source_id}/{charger_id}/diagnostics/{digest}/download")
+    def charger_diagnostic_download(request: Request, source_id: str, charger_id: str,
+                                    digest: str, tz: str | None = None):
+        _diagnostic_scope(request, source_id, charger_id, tz)
+        archive, path = _diagnostic_archive(source_id, charger_id, digest)
+        return FileResponse(path, media_type="application/octet-stream",
+                            filename=diagnostic_view.download_name(archive["filename"], digest),
+                            headers=diagnostic_headers)
 
     @app.get("/chargers/{source_id}/{charger_id}/site", response_class=HTMLResponse)
     def charger_site_editor(request: Request, source_id: str, charger_id: str):

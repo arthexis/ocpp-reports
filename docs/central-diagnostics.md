@@ -79,3 +79,9 @@ output, OCPP evidence and proxy access/error logs.
 Deploy Collector support first; the CSMS local destination remains default.
 Direct upload depends on charger DNS, routing and CA trust. It does not fix
 offline private receiver trust and must never trigger insecure fallback.
+
+## Integrated dashboard viewer
+
+Authenticated administrators can open **Diagnósticos** from the charger detail on the Reports dashboard. The list is scoped to the exact source and CP, shows the received archive inventory and direct-upload reservation states, and links to a bounded text preview or original attachment. Received archives and pending/expired/revoked reservations are separate evidence; a reservation is not a durable archive. Legacy forwarded archives have no exact reservation correlation. The dashboard uses the existing Reports service account and session/tenant permissions; no diagnostic publication password, upload capability, source bearer, or new filesystem permission is needed. Operators and legacy Basic Auth do not gain access. A non-administration dashboard must have an explicit source allowlist even for administrators.
+
+ZIP, TAR and TAR.GZ previews validate archive limits and never extract files; selected text members are limited to 128 KiB of preview and search is confined to that preview. Unsupported or invalid archives remain downloadable as attachments when the immutable indexed file exists. No archive contents are executed or rendered as HTML. The original publication CLI remains independent. Correlation with OCPP notifications, automatic findings and sending requests are separate future work.

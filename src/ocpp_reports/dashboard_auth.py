@@ -20,6 +20,7 @@ class Permission(StrEnum):
     CONNECTORS_VIEW = "connectors.view"
     EVENTS_VIEW = "events.view"
     CONFIGURATION_VIEW = "configuration.view"
+    DIAGNOSTICS_VIEW = "diagnostics.view"
     SOURCES_VIEW = "sources.view"
     USERS_MANAGE = "users.manage"
     OWN_SESSION_VIEW = "charging_session.own_view"

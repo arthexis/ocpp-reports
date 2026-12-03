@@ -1,5 +1,6 @@
 """Opt-in password login and tenant-scoped HTTP authorization."""
 import hashlib
+import re
 import html
 import hmac
 import secrets
@@ -143,6 +144,11 @@ def route_permission(path, method):
         if (len(segments) == 6 and segments[4:] == ["site", "assign"]
                 and method == "POST"):
             return Permission.USERS_MANAGE
+    # Raw diagnostic archives are administrator-only; exact GET routes.
+    if method == "GET" and len(segments) in (5, 6, 7) and segments[1] == "chargers" and all(segments[2:4]) and segments[4] == "diagnostics":
+        if len(segments) == 5 or (re.fullmatch(r"[0-9a-f]{64}", segments[5])
+                and (len(segments) == 6 or segments[6] == "download")):
+            return Permission.DIAGNOSTICS_VIEW
     # Device detail pages reuse existing connector-read permission; accept only
     # exact route shapes, never arbitrary subpaths or write methods.
     if method == "GET":
