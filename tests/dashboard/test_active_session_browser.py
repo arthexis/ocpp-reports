@@ -1476,3 +1476,60 @@ def test_offline_chromium_clear_filter_alignment(tmp_path):
                 context.close()
         finally:
             browser.close()
+
+
+def test_offline_chromium_diagnostic_history_and_viewer(tmp_path, monkeypatch):
+    """Navigate the actual admin templates with synthetic archive data only."""
+    import io
+    from ocpp_reports.dashboard_login import provision
+    from ocpp_reports.diagnostic_archive import store
+    from tests.authorization.test_device_detail_login_permissions import _authenticated
+    from tests.dashboard.test_device_details import seed
+    from tests.dashboard.test_diagnostic_view import package
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    root = tmp_path / "diagnostics"
+    store(root, "a", "same", "charger.zip", io.BytesIO(package("zip")))
+    auth = str(tmp_path / "auth.sqlite")
+    provision(auth, "administrator", "test-password-long-enough", "admin", "tenant-a")
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_DATABASE", auth)
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_TENANT", "tenant-a")
+    app = create_app(db, allowed_source_ids=("a",), diagnostics_root=root)
+
+    with _authenticated(app, "administrator") as client:
+        # The test client's Secure session cookie is forwarded by its HTTPS
+        # base_url; browser requests never leave the intercepted origin.
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+            try:
+                for width in (390, 1280):
+                    context = browser.new_context(viewport={"width": width, "height": 850})
+                    page = context.new_page()
+                    page.route("**/*", _offline_route(client, {"GET": 0}))
+                    page.goto("http://reports.test/chargers/a/same", wait_until="load")
+                    page.get_by_role("link", name="Diagnósticos", exact=True).click()
+                    assert page.get_by_role("heading", name="Archivos recibidos").is_visible()
+                    assert page.get_by_text("charger.zip", exact=True).is_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+                    page.get_by_role("link", name="Ver", exact=True).click()
+                    assert page.get_by_role("heading", name="Explorador de archivos").is_visible()
+                    assert "WARN NTP delayed" in page.locator("pre").inner_text()
+                    assert page.get_by_role("heading", name="Resumen automático").is_visible()
+                    page.get_by_role("link", name="logs/system.log:2").click()
+                    assert page.locator("#log-line").inner_text() == "2: WARN NTP delayed"
+                    assert page.get_by_role("link", name="Analizar paquete").is_visible()
+                    page.get_by_role("link", name="Analizar paquete").click()
+                    assert page.get_by_role("link", name="logs/system.log:2").is_visible()
+                    page.get_by_role("searchbox", name="Buscar en vista previa").fill("NTP")
+                    page.get_by_role("button", name="Ver / buscar").click()
+                    assert page.locator("pre").inner_text() == "WARN NTP delayed"
+                    assert page.get_by_role("link", name="Descargar original").is_visible()
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2")
+                    _shot(page, f"diagnostic-view-{width}.png")
+                    page.get_by_role("link", name="Diagnósticos").click()
+                    assert page.get_by_role("heading", name="Archivos recibidos").is_visible()
+                    context.close()
+            finally:
+                browser.close()

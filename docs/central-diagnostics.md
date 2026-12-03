@@ -79,3 +79,53 @@ output, OCPP evidence and proxy access/error logs.
 Deploy Collector support first; the CSMS local destination remains default.
 Direct upload depends on charger DNS, routing and CA trust. It does not fix
 offline private receiver trust and must never trigger insecure fallback.
+
+## Integrated dashboard viewer
+
+Authenticated administrators can open **Diagnósticos** from the charger detail on the Reports dashboard. The list is scoped to the exact source and CP, shows the received archive inventory and direct-upload reservation states, and links to a bounded text preview or original attachment. Received archives and pending/expired/revoked reservations are separate evidence; a reservation is not a durable archive. Legacy forwarded archives have no exact reservation correlation. The dashboard uses the existing Reports service account and session/tenant permissions; no diagnostic publication password, upload capability, source bearer, or new filesystem permission is needed. Operators and legacy Basic Auth do not gain access. A non-administration dashboard must have an explicit source allowlist even for administrators.
+
+ZIP, TAR and TAR.GZ previews validate archive limits and never extract files; selected text members are limited to 128 KiB of preview and search is confined to that preview. Unsupported or invalid archives remain downloadable as attachments when the immutable indexed file exists. No archive contents are executed or rendered as HTML. The original publication CLI remains independent. Correlation with OCPP notifications, automatic findings and sending requests are separate future work.
+
+
+### OCPP evidence and receipt correlation
+
+The dashboard now presents a separate paginated chronology of GetDiagnostics
+and DiagnosticsStatusNotification observations, scoped by exact source and CP,
+with local-event precedence over replicated copies. Newly captured inbound
+notifications require CSMS support for the optional allowlisted
+`diagnostic_status` field (companion CSMS PR #410). Earlier exported events
+without that field remain unknown; no historical event or cursor is rewritten.
+No upload URL, capability, filename from the wire response, raw event payload,
+or token is exposed. A charger-reported Uploaded is not confirmation of receipt.
+A direct reservation's receipt links only to its exact indexed original
+(source, CP, SHA-256 and size), and the file must still exist. A missing or
+inconsistent file is shown as unavailable.
+
+For OCPP 1.6, notifications do not carry the reservation ID. The viewer shows
+a candidate only when the event falls inside exactly one stored reservation's
+two-hour validity window; the match is explicitly temporal and does not prove
+causation (local/non-Collector requests may also exist). Overlapping windows
+are ambiguous and are not assigned. Forwarded archives without a direct
+reservation remain separate; no filename or timestamp heuristic declares
+an exact receipt.
+
+
+### Bounded automatic findings (P3)
+
+Opening an archive automatically classifies explicit error/warning/failure
+signals in supported UTF-8 text prefixes using local deterministic rules
+(NTP/time synchronization, DNS, TLS/certificates, OCPP, network, general).
+This is a triage aid, not a vendor-specific parser, root-cause diagnosis or
+health certificate. Healthy informational messages and zero-error counters
+are not findings. The counts are matched lines, not distinct incidents.
+Each finding group links to up to three original member/line references,
+with a short surrounding context in the same authenticated viewer; findings
+do not copy raw log lines into a separate summary or persistent index.
+Coverage reports files, bytes and lines examined, skipped or truncated data.
+The analyzer reads at most 16 text members, 128 KiB per member, 1 MiB total
+and 4096 characters per line for matching, with no extraction or external
+service calls. Archive structural validation remains bounded by the existing
+upload constraints. Binary/non-UTF-8 text is omitted. No matches does not
+prove health. Reopening the summary is explicit on member/search navigation
+to avoid rescanning the archive during ordinary browsing. No new persistent
+service, cache, schema or dependency is needed.

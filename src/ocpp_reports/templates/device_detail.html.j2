@@ -131,6 +131,7 @@ padding:.55rem .8rem;border-radius:8px;text-decoration:none;font-weight:650}
 </style></head><body>
 <a class="back-link" style="position:absolute;left:1rem;top:-5rem" href="#content">Ir al contenido</a>
 {% call detail_header(title, '/?tz=' ~ (timezone|urlencode) ~ '#connectors', 'Dashboard', 'Solo lectura · Estado y sesiones: refresco cada 5 s · ' ~ timezone, brand_image_url) %}
+{% if has_diagnostics %}<a class="back-link" href="/chargers/{{ source_id|urlencode }}/{{ charger_id|urlencode }}/diagnostics?tz={{ timezone|urlencode }}">Diagnósticos</a>{% endif %}
 {% if has_config %}<a class="back-link" href="/chargers/{{ source_id|urlencode }}/{{ charger_id|urlencode }}/configuration?tz={{ timezone|urlencode }}">Configuración</a>{% endif %}
 {% if selected_connector_id is none %}<a class="back-link" href="/chargers/{{ source_id|urlencode }}/{{ charger_id|urlencode }}/report.csv?tz={{ timezone|urlencode }}" download>Descargar CSV</a>{% else %}<a class="back-link" href="/chargers/{{ source_id|urlencode }}/{{ charger_id|urlencode }}?tz={{ timezone|urlencode }}">Cargador completo</a>{% endif %}
 {% endcall %}

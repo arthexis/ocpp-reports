@@ -1,0 +1,62 @@
+{% autoescape true %}
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diagnósticos · {{ charger_id }} · {{ title }}</title>
+{% include "favicon_links.html.j2" %}
+{% from "detail_header.html.j2" import detail_header %}
+<style>
+{% include "detail_header.css.j2" %}
+{% include "detail_page.css.j2" %}
+section{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:1rem;margin-bottom:1rem;min-width:0}
+h1,h2{margin:.2rem 0 .7rem;font-size:1.15rem;overflow-wrap:anywhere}
+.muted{color:var(--muted);font-size:.85rem;overflow-wrap:anywhere}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:.7rem;margin:1rem 0}
+.stat{padding:.65rem;border:1px solid var(--line);border-radius:8px;min-width:0}
+.stat strong{display:block;overflow-wrap:anywhere}
+.scroll{overflow:auto;max-width:100%}table{width:100%;border-collapse:collapse;font-size:.86rem}
+th,td{text-align:left;border-bottom:1px solid var(--line);padding:.6rem;overflow-wrap:anywhere;vertical-align:top}
+th{color:var(--muted)}.actions{display:flex;gap:.75rem;flex-wrap:wrap;align-items:center}
+.pages{display:flex;gap:.8rem;flex-wrap:wrap;margin-top:1rem}
+.controls{display:flex;gap:.6rem;align-items:end;flex-wrap:wrap;margin:1rem 0}
+.controls label{display:flex;flex-direction:column;gap:.3rem;min-width:0;flex:1}
+input,select,button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:.6rem;min-width:0;max-width:100%;min-height:44px}
+button{background:var(--accent);color:var(--surface);cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;background:var(--bg);padding:.85rem;border:1px solid var(--line);border-radius:8px;font-size:.8rem}
+@media(max-width:520px){section{padding:.75rem}.controls label{flex:1 1 100%}th,td{padding:.45rem}}
+</style></head><body>
+{% set charger_url = '/chargers/' ~ (source_id|urlencode) ~ '/' ~ (charger_id|urlencode) %}
+{% set history_url = charger_url ~ '/diagnostics' %}
+{{ detail_header(title, charger_url ~ '?tz=' ~ (timezone|urlencode), 'Cargador', 'Diagnósticos · ' ~ charger_id, brand_image_url) }}
+<main>
+<section><h1>Diagnósticos de {{ charger_id }}</h1>
+<p class="muted">Solo lectura · Archivos registrados por el Collector · Origen {{ source_id }}</p>
+<div class="stats">
+<div class="stat"><span class="muted">Última recepción</span><strong>{{ latest|display_date(timezone) }}</strong></div>
+<div class="stat"><span class="muted">Archivos recibidos</span><strong>{{ total }}</strong></div>
+<div class="stat"><span class="muted">Solicitudes pendientes</span><strong>{{ pending }}</strong></div>
+</div>
+</section>
+<section><h2>Archivos recibidos</h2>
+<div class="scroll"><table><thead><tr><th>Recibido</th><th>Archivo</th><th>Tamaño</th><th>Acciones</th></tr></thead><tbody>
+{% for item in archives %}<tr><td>{{ item.received_at|display_date(timezone) }}</td><td>{{ item.filename }}</td><td>{{ item.bytes }} B</td><td><div class="actions"><a href="{{ history_url }}/{{ item.sha256 }}?tz={{ timezone|urlencode }}">Ver</a><a href="{{ history_url }}/{{ item.sha256 }}/download?tz={{ timezone|urlencode }}">Descargar</a></div></td></tr>
+{% else %}<tr><td colspan="4">Sin archivos recibidos en esta página.</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section><h2>Solicitudes de carga directa</h2>
+<p class="muted">La solicitud no acredita recepción. Los archivos reenviados pueden no tener una solicitud asociada.</p>
+{% set labels = {'pending':'Pendiente','expired':'Expirada','revoked':'Revocada','received':'Recibida'} %}
+<div class="scroll"><table><thead><tr><th>Solicitud</th><th>Ventana de carga</th><th>Recibo Collector</th><th>Archivo</th></tr></thead><tbody>
+{% for item in requests %}<tr><td>{{ item.request_id }}</td><td>{{ item.window_start|display_date(timezone) }}<br>{{ item.expires_at|display_date(timezone) }}</td><td>{{ labels.get(item.state,'Desconocido') }}{% if item.state == 'received' and not item.has_archive %} (original no disponible){% endif %}</td><td>{% if item.has_archive %}<a href="{{ history_url }}/{{ item.sha256 }}?tz={{ timezone|urlencode }}">Ver</a>{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="4">Sin solicitudes en esta página.</td></tr>{% endfor %}
+</tbody></table></div>
+<nav class="pages" aria-label="Paginación de archivos y solicitudes">{% if page > 1 %}<a href="?tz={{ timezone|urlencode }}&amp;event_page={{ event_page }}&amp;page={{ page - 1 }}">Anterior</a>{% endif %}<span>Página {{ page }}</span>{% if has_next %}<a href="?tz={{ timezone|urlencode }}&amp;event_page={{ event_page }}&amp;page={{ page + 1 }}">Siguiente</a>{% endif %}</nav>
+</section>
+<section id="diagnostic-ocpp"><h2>Eventos OCPP de diagnóstico</h2>
+<p class="muted">GetDiagnostics y DiagnosticsStatusNotification del mismo origen y cargador. Uploaded es una declaración del cargador, no un recibo del Collector. OCPP 1.6 no incluye el identificador de la solicitud en la notificación; las coincidencias de ventana son únicamente contexto temporal, no una asociación confirmada. Si varias solicitudes coinciden, no se elige ninguna.</p>
+<div class="scroll"><table><thead><tr><th>Fecha</th><th>Evento</th><th>Dirección</th><th>Estado informado</th><th>Solicitud candidata</th></tr></thead><tbody>
+{% for event in protocol_events %}<tr><td>{{ event.at|display_date(timezone) }}</td><td>{{ event.action }} · #{{ event.event_id }}</td><td>{{ 'Cargador → CSMS' if event.direction == 'in' else 'CSMS → Cargador' if event.direction == 'out' else 'Desconocida' }}</td><td>{% if event.action == 'DiagnosticsStatusNotification' and event.direction != 'out' %}{{ event.diagnostic_status or 'No exportado' }}{% else %}—{% endif %}</td><td>{% if event.correlation == 'temporal' %}{{ event.candidate_request }} <span class="muted">(temporal)</span>{% elif event.correlation == 'ambiguous' %}Ambigua{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">Sin eventos de diagnóstico registrados en esta página.</td></tr>{% endfor %}
+</tbody></table></div>
+<nav class="pages" aria-label="Paginación de eventos OCPP">{% if event_page > 1 %}<a href="?tz={{ timezone|urlencode }}&amp;page={{ page }}&amp;event_page={{ event_page - 1 }}#diagnostic-ocpp">Anterior</a>{% endif %}<span>Página {{ event_page }}</span>{% if protocol_has_next %}<a href="?tz={{ timezone|urlencode }}&amp;page={{ page }}&amp;event_page={{ event_page + 1 }}#diagnostic-ocpp">Siguiente</a>{% endif %}</nav>
+</section></main></body></html>
+
+{% endautoescape %}

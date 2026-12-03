@@ -18,7 +18,8 @@ def test_operator_cannot_read_internal_reports():
                        Permission.CONNECTORS_VIEW, Permission.CONFIGURATION_VIEW):
         assert authorized(operator, permission, tenant_id='tenant-a')
         assert not authorized(operator, permission, tenant_id='tenant-b')
-    for permission in (Permission.EVENTS_VIEW, Permission.SOURCES_VIEW, Permission.USERS_MANAGE):
+    for permission in (Permission.EVENTS_VIEW, Permission.SOURCES_VIEW, Permission.USERS_MANAGE,
+                       Permission.DIAGNOSTICS_VIEW):
         assert not authorized(operator, permission, tenant_id='tenant-a')
 
 
