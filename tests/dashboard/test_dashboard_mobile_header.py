@@ -138,7 +138,7 @@ def test_filter_caption_below_field_and_hidden_on_small_screens(dashboard_source
     assert '<label class="filter-caption" for="dashboard-search">Filtrar</label>' in field
     assert '{% if filter %}<a id="reset-filters"' in field
     assert 'href="{{ clear_search_href }}"' in field
-    assert '.search-actions"><button type="submit">Buscar</button></div>' in source
+    assert '<div class="search-actions"><button type="submit">Buscar</button></div>' in source
     assert '.search-meta{display:flex;align-items:baseline;justify-content:space-between' in source
     assert '.search-meta .clear-filters{margin-left:auto;' in source
     assert 'font:inherit;padding:0;text-align:right' in source
