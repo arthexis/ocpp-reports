@@ -129,3 +129,19 @@ upload constraints. Binary/non-UTF-8 text is omitted. No matches does not
 prove health. Reopening the summary is explicit on member/search navigation
 to avoid rescanning the archive during ordinary browsing. No new persistent
 service, cache, schema or dependency is needed.
+
+### Native read-only diagnostic API (Controller P4.1)
+
+GET /api/v1/diagnostics requires explicit source_id and charger_id; page and
+event_page are independently bounded (1–1000, default 1). The response schema
+is ocpp-reports/diagnostic-history/v1. GET /api/v1/diagnostics/analysis also
+requires sha256 and returns ocpp-reports/diagnostic-analysis/v1. Both reuse
+the same diagnostic administrator, tenant and source checks as the HTML
+viewer, including existing revocable dashboard sessions. They are read-only
+and no-store. The native payload excludes raw logs, filenames, upload
+URLs, credentials and arbitrary archive member contents. Analysis references
+are numeric member and line indices, not log text. Archive identity remains
+source/charger/digest; the caller cannot supply a file path. No new credential,
+service or write operation is introduced. This API is not a Watchtower
+admission grant; Controller integration must separately verify the selected
+node, operator authorization and configured source binding.

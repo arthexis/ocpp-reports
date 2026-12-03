@@ -1012,11 +1012,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         return {"title": title, "brand_image_url": brand_image_url,
                 "source_id": source_id, "charger_id": charger_id, "timezone": zone}
 
-    @app.get("/chargers/{source_id}/{charger_id}/diagnostics", response_class=HTMLResponse)
-    def charger_diagnostics(request: Request, source_id: str, charger_id: str,
-                            tz: str | None = None, page: int = Query(1, ge=1, le=1000),
-                            event_page: int = Query(1, ge=1, le=1000)):
-        zone = _diagnostic_scope(request, source_id, charger_id, tz)
+    def _diagnostic_history(source_id, charger_id, zone, page, event_page):
         try:
             result = diagnostic_view.history(diagnostic_root, source_id, charger_id, page)
             result.update(diagnostic_view.protocol_history(
@@ -1032,6 +1028,14 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                         raise HTTPException(404, "Diagnostics not found")
         except (OSError, ValueError, sqlite3.Error) as exc:
             raise HTTPException(503, "Diagnostic history unavailable") from exc
+        return result
+
+    @app.get("/chargers/{source_id}/{charger_id}/diagnostics", response_class=HTMLResponse)
+    def charger_diagnostics(request: Request, source_id: str, charger_id: str,
+                            tz: str | None = None, page: int = Query(1, ge=1, le=1000),
+                            event_page: int = Query(1, ge=1, le=1000)):
+        zone = _diagnostic_scope(request, source_id, charger_id, tz)
+        result = _diagnostic_history(source_id, charger_id, zone, page, event_page)
         return templates.TemplateResponse(
             request, "charger_diagnostics.html.j2",
             {**_diagnostic_context(source_id, charger_id, zone), **result,
@@ -1046,6 +1050,58 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             return found
         except (OSError, ValueError, sqlite3.Error) as exc:
             raise HTTPException(503, "Diagnostic archive unavailable") from exc
+
+    @app.get("/api/v1/diagnostics", tags=["Dashboard API v1"])
+    def diagnostic_history_api(request: Request, source_id: str, charger_id: str,
+                               page: int = Query(1, ge=1, le=1000),
+                               event_page: int = Query(1, ge=1, le=1000)):
+        zone = _diagnostic_scope(request, source_id, charger_id, "UTC")
+        result = _diagnostic_history(source_id, charger_id, zone, page, event_page)
+        # Native readers get identifiers and operational evidence, not vendor
+        # filenames, archive contents, raw OCPP payloads or upload capabilities.
+        data = {
+            "total": result["total"], "request_total": result["request_total"],
+            "pending": result["pending"], "latest": result["latest"],
+            "has_next": result["has_next"], "protocol_has_next": result["protocol_has_next"],
+            "archives": [{key: row[key] for key in ("sha256", "bytes", "received_at")}
+                         for row in result["archives"]],
+            "requests": [{key: row[key] for key in
+                          ("request_id", "state", "window_start", "expires_at", "has_archive")}
+                         | {"sha256": row["sha256"] if row["has_archive"] else None,
+                            "bytes": row["bytes"] if row["has_archive"] else None}
+                         for row in result["requests"]],
+            "protocol_events": [{key: row[key] for key in
+                                 ("event_id", "at", "action", "direction", "diagnostic_status",
+                                  "candidate_request", "correlation")}
+                                for row in result["protocol_events"]],
+        }
+        return JSONResponse({"schema": "ocpp-reports/diagnostic-history/v1",
+                             "source_id": source_id, "charger_id": charger_id,
+                             "page": page, "event_page": event_page, "data": data},
+                            headers=diagnostic_headers)
+
+    @app.get("/api/v1/diagnostics/analysis", tags=["Dashboard API v1"])
+    def diagnostic_analysis_api(request: Request, source_id: str, charger_id: str,
+                                sha256: str = Query(..., min_length=64, max_length=64)):
+        _diagnostic_scope(request, source_id, charger_id, "UTC")
+        archive, path = _diagnostic_archive(source_id, charger_id, sha256)
+        view = diagnostic_view.preview(path, archive["filename"], None, "", analyze=True)
+        analysis = view["analysis"]
+        # No raw preview or vendor filenames cross this native API boundary.
+        if analysis and not analysis.get("unavailable"):
+            data = {key: analysis[key] for key in
+                    ("eligible", "scanned", "skipped", "bytes", "lines", "matched",
+                     "errors", "warnings", "partial", "unavailable")}
+            data["groups"] = [
+                {key: group[key] for key in ("category", "severity", "count")}
+                | {"references": [{"member": ref["member"], "line": ref["line"]}
+                                  for ref in group["references"]]}
+                for group in analysis["groups"]]
+        else:
+            data = {"unavailable": True}
+        return JSONResponse({"schema": "ocpp-reports/diagnostic-analysis/v1",
+                             "source_id": source_id, "charger_id": charger_id,
+                             "sha256": sha256, "data": data}, headers=diagnostic_headers)
 
     @app.get("/chargers/{source_id}/{charger_id}/diagnostics/{digest}", response_class=HTMLResponse)
     def charger_diagnostic_view(request: Request, source_id: str, charger_id: str,

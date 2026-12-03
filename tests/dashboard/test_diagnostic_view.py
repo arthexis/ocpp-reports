@@ -341,3 +341,47 @@ def test_analysis_http_focus_and_scope(tmp_path, monkeypatch):
         assert client.get(url, params={"member":0,"line":2,"q":"NTP"}).status_code == 422
         assert client.get(url, params={"member":0,"line":100}).status_code == 404
         assert client.get(url.replace("/a/", "/b/"), params={"analysis":1}).status_code == 404
+
+
+def test_native_diagnostic_api_scope_and_minimal_payload(tmp_path, monkeypatch):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    root = tmp_path / "diagnostics"
+    payload = package("zip")
+    digest = store(root, "a", "same", "private-name.zip", io.BytesIO(payload))["sha256"]
+    auth = str(tmp_path / "auth.sqlite")
+    for username, role in (("administrator", "admin"), ("operator", "operator"), ("customer", "user")):
+        provision(auth, username, "test-password-long-enough", role, "tenant-a")
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_DATABASE", auth)
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_TENANT", "tenant-a")
+    app = create_app(db, allowed_source_ids=("a",), diagnostics_root=root)
+    history_url = "/api/v1/diagnostics"
+    analysis_url = history_url + "/analysis"
+    params = {"source_id":"a","charger_id":"same"}
+    detail = {**params,"sha256":digest}
+    with TestClient(app, base_url="https://reports.example.test") as guest:
+        assert guest.get(history_url, params=params).status_code == 403
+    for username in ("operator", "customer"):
+        with _authenticated(app, username) as client:
+            assert client.get(history_url, params=params).status_code == 403
+            assert client.get(analysis_url, params=detail).status_code == 403
+    with _authenticated(app, "administrator") as client:
+        history = client.get(history_url, params=params)
+        assert history.status_code == 200
+        assert history.headers["cache-control"] == "no-store"
+        body = history.json()
+        assert body["schema"] == "ocpp-reports/diagnostic-history/v1"
+        assert body["source_id"] == "a" and body["charger_id"] == "same"
+        assert body["data"]["archives"][0]["sha256"] == digest
+        assert "private-name" not in history.text
+        analysis = client.get(analysis_url, params=detail)
+        assert analysis.status_code == 200
+        assert analysis.json()["schema"] == "ocpp-reports/diagnostic-analysis/v1"
+        assert analysis.json()["data"]["groups"][0]["references"] == [{"member":0,"line":2}]
+        for value in ("WARN NTP delayed", "system.log", "private-name", "<script>"):
+            assert value not in analysis.text
+        assert client.get(history_url, params={**params,"source_id":"b"}).status_code == 404
+        assert client.get(analysis_url, params={**detail,"source_id":"b"}).status_code == 404
+        assert client.get(analysis_url, params={**detail,"sha256":"0"*64}).status_code == 404
+        assert client.get(history_url, params={"source_id":"a"}).status_code == 422
+        assert client.post(history_url, params=params).status_code == 403
