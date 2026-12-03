@@ -946,7 +946,6 @@ def test_offline_chromium_search_profile_alignment_and_caption(tmp_path):
                 page.goto("http://reports.test/", wait_until="load")
                 field = page.locator("#dashboard-search")
                 profile = page.locator(".profile-menu > summary")
-                caption = page.locator(".filter-caption")
                 assert field.count() == 1 and profile.count() == 1
                 bounds = field.bounding_box()
                 other = profile.bounding_box()
@@ -954,12 +953,10 @@ def test_offline_chromium_search_profile_alignment_and_caption(tmp_path):
                 assert abs(bounds["y"] - other["y"]) <= 1, (width,bounds,other)
                 assert abs(bounds["height"] - 44) <= 1, (width,bounds)
                 assert abs(other["height"] - 44) <= 1, (width,other)
-                assert page.locator('label[for="dashboard-search"]').count() == 1
-                if width <= 700:
-                    assert not caption.is_visible(), width
-                else:
-                    assert caption.is_visible(), width
-                    assert caption.bounding_box()["y"] >= bounds["y"]+bounds["height"], width
+                assert field.get_attribute("aria-label") == "Filtrar"
+                assert page.locator(".header-filters .filter-caption").count() == 0
+                assert page.locator(".search-actions button").inner_text() == "Filtrar"
+                assert page.locator("#reset-filters").count() == 0
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2")
                 context.close()
         finally:
@@ -1438,5 +1435,44 @@ def test_status_cards_are_summaries_with_large_counts(
                 assert "tx_view=active" in page.locator(".operational-card--charging").get_attribute("href")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 2"), width
                 page.close()
+        finally:
+            browser.close()
+
+
+def test_offline_chromium_clear_filter_alignment(tmp_path):
+    """Clear filter is right-aligned beneath the input, with no redundant caption."""
+    playwright = pytest.importorskip("playwright.sync_api")
+    db_path = tmp_path / "synthetic-search.sqlite"
+    _seed(db_path)
+    client = TestClient(create_app(db_path, allowed_source_ids=("a",)))
+
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+        try:
+            for width in (390, 850, 1920):
+                context = browser.new_context(viewport={"width": width, "height": 900})
+                page = context.new_page()
+                page.route("**/*", _offline_route(client, {"GET": 0}))
+                page.clock.install()
+                page.goto("http://reports.test/?filter=cp", wait_until="load")
+                field = page.locator("#dashboard-search")
+                assert page.locator(".header-filters .filter-caption").count() == 0
+                clear = page.locator("#reset-filters")
+                submit = page.locator(".search-actions button")
+                assert field.input_value() == "cp"
+                assert clear.is_visible() and submit.is_visible()
+                assert clear.inner_text() == "Quitar filtro"
+                assert submit.inner_text() == "Filtrar"
+                assert clear.evaluate("el => getComputedStyle(el).fontSize") == "12px"
+                field_box = field.bounding_box()
+                clear_box = clear.bounding_box()
+                assert clear_box["y"] >= field_box["y"] + field_box["height"] - 1
+                assert abs(clear_box["x"] + clear_box["width"]
+                           - field_box["x"] - field_box["width"]) <= 1
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2")
+                clear.click()
+                assert field.input_value() == ""
+                assert clear.count() == 0
+                context.close()
         finally:
             browser.close()

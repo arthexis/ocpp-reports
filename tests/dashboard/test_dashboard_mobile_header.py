@@ -6,13 +6,16 @@ def test_mobile_header_preserves_search_and_timezone_controls(empty_dashboard_ht
     compact = css.split("/* Narrow phones:", 1)[1].split("\n}", 1)[0]
     assert "@media(max-width:520px)" in compact
     assert "header{padding:.5rem .9rem;gap:.3rem}" in compact
-    assert ".header-filters label{gap:0}" in compact
+    assert ".header-filters .search-field .clear-filters{margin-top:0}" in compact
     assert "min-height:44px" in compact
     assert 'id="dashboard-search"' in html
     assert 'name="filter"' in html
     assert 'placeholder="Cargador, ubicación o estado"' in html
-    assert '<label for="dashboard-search"><input' in html
-    assert '<span class="filter-caption">Filtrar</span></label>' in html
+    assert '<div class="search-field"><input' in html
+    assert 'aria-label="Filtrar"' in html
+    assert 'class="filter-caption"' not in html
+    assert '<button type="submit">Filtrar</button>' in html
+    assert 'id="reset-filters"' not in html
     assert 'id="timezone-choice"' in html
     assert 'id="dashboard-filters"' in html
 
@@ -126,15 +129,18 @@ def test_transaction_detail_uses_mobile_two_column_metrics_and_responsive_data()
     assert 'id="transaction-session-data"' in source
 
 
-def test_filter_caption_below_field_and_hidden_on_small_screens(dashboard_source):
+def test_clear_filter_below_field_without_redundant_caption(dashboard_source):
     source = dashboard_source
-    label = source.split('<label for="dashboard-search">', 1)[1].split('</label>', 1)[0]
-    assert label.index('id="dashboard-search"') < label.index('class="filter-caption"')
-    assert '.header-filters label{display:flex;flex-direction:column;align-items:stretch' in source
-    assert '@media(max-width:700px){.header-filters{flex-wrap:wrap}' in source
-    assert '.header-filters .filter-caption{display:none}' in source
-    # Label continues to wrap the input and supply its accessible name.
-    assert 'class="filter-caption">Filtrar</span>' in label
+    field = source.split('<div class="search-field">', 1)[1].split('</div>', 1)[0]
+    assert field.index('id="dashboard-search"') < field.index('id="reset-filters"')
+    assert '.header-filters .search-field{display:flex;flex-direction:column;align-items:stretch' in source
+    assert 'aria-label="Filtrar"' in field
+    assert 'class="filter-caption"' not in source
+    assert '{% if filter %}<a id="reset-filters"' in field
+    assert 'href="{{ clear_search_href }}">Quitar filtro</a>' in field
+    assert '<div class="search-actions"><button type="submit">Filtrar</button></div>' in source
+    assert '.search-field .clear-filters{align-self:flex-end;' in source
+    assert 'font-size:.75rem;font-weight:600;padding:0;text-align:right' in source
 
 
 def test_filter_and_profile_share_a_top_edge_and_fixed_height(dashboard_source):

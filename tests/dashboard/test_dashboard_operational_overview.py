@@ -247,7 +247,9 @@ def test_old_status_card_bookmark_keeps_selected_connector_view(monkeypatch, tmp
     assert page.status_code == 200
     assert DashboardHTML(page.text).count("Falla / no disponible") == "0 estaciones · 1 conector"
     assert "Filtro activo:" not in page.text
-    assert "Quitar filtro" not in page.text
+    reset, = DashboardHTML(page.text).find("a", id="reset-filters")
+    assert reset["text"] == "Quitar filtro"
+    assert "operational_filter" not in reset["attrs"]["href"]
     assert DashboardHTML(page.text).connector_ids() == [0]
     assert "source_id=site-a" in page.text
     assert client.get("/?source_id=other&operational_filter=faults").status_code == 403
