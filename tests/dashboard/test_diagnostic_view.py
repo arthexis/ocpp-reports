@@ -159,3 +159,87 @@ def test_unscoped_nonadministration_tenant_fails_closed(tmp_path, monkeypatch):
     with _authenticated(app, "administrator") as client:
         assert client.get("/chargers/a/same/diagnostics").status_code == 403
         assert '/chargers/a/same/diagnostics' not in client.get("/chargers/a/same").text
+
+
+def test_protocol_history_preserves_receipt_independence_and_ambiguity(tmp_path):
+    import json
+    from datetime import datetime, timezone
+    from ocpp_reports.diagnostic_view import protocol_history, history
+    from ocpp_reports.diagnostic_requests import TTL
+
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    root = tmp_path / "diagnostics"
+    payload = package("zip")
+    digest = store(root, "a", "same", "report.zip", io.BytesIO(payload))["sha256"]
+    now = time.time()
+    with index(root) as conn:
+        for rid, expires, state, sha, size in (
+            ("a"*32, now + 100, "received", digest, len(payload)),
+            ("b"*32, now + 2000, "pending", None, None),
+        ):
+            conn.execute("""INSERT INTO upload_requests
+                (source,id,cp,capability_hash,expires,state,sha256,bytes)
+                VALUES (?,?,?,?,?,?,?,?)""",
+                ("a", rid, "same", rid, expires, state, sha, size))
+    def event(eid, at, action, direction, status=None, cp="same"):
+        return json.dumps({"id":eid, "at":datetime.fromtimestamp(at,timezone.utc).isoformat(),
+                           "kind":"ocpp", "action":action, "direction":direction,
+                           "charger_id":cp, "diagnostic_status":status,
+                           "payload":{"location":"https://secret.test/token"}})
+    with sqlite3.connect(db) as conn:
+        for eid, at, action, direction, status in (
+            (101, now - TTL + 101, "GetDiagnostics", "out", None),
+            (102, now - TTL + 200, "DiagnosticsStatusNotification", "in", "Uploading"),
+            (103, now - 10, "DiagnosticsStatusNotification", "in", "Uploaded"),
+            (104, now - 5, "DiagnosticsStatusNotification", "in", "secret-token"),
+            (105, now - 1, "DiagnosticsStatusNotification", "out", "Uploaded"),
+            (106, now + 101, "DiagnosticsStatusNotification", "in", "UploadFailed"),
+            (107, now + 102, "DiagnosticsStatusNotification", None, "Uploaded"),
+        ):
+            conn.execute("INSERT INTO events VALUES (?,?,?)", ("a", eid, event(eid,at,action,direction,status)))
+        conn.execute("INSERT INTO events VALUES (?,?,?)", ("b", 108, event(108,now,"DiagnosticsStatusNotification","in","Uploaded")))
+        conn.execute("INSERT INTO events VALUES (?,?,?)", ("a", 109, event(109,now,"DiagnosticsStatusNotification","in","Uploaded",cp="other")))
+        conn.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
+                     ("a","event","103",103,event(103,now,"DiagnosticsStatusNotification","in","UploadFailed")))
+    rows = protocol_history(db, root, "a", "same", 1)["protocol_events"]
+    by_id = {row["event_id"]:row for row in rows}
+    assert set(by_id) == set(range(101,108))
+    assert by_id[101]["candidate_request"] == "a"*32
+    assert by_id[102]["diagnostic_status"] == "Uploading"
+    assert by_id[103]["diagnostic_status"] == "Uploaded" and by_id[103]["correlation"] == "ambiguous"
+    assert by_id[103]["candidate_request"] is None
+    assert by_id[104]["diagnostic_status"] is None
+    assert by_id[105]["diagnostic_status"] is None and by_id[105]["candidate_request"] is None
+    assert by_id[106]["candidate_request"] == "b"*32
+    assert by_id[107]["diagnostic_status"] is None and by_id[107]["candidate_request"] is None
+    assert "secret" not in str(rows)
+    result = history(root, "a", "same", 1)
+    assert result["pending"] == 1
+    received = next(row for row in result["requests"] if row["state"] == "received")
+    assert received["has_archive"]
+    (root / "a" / "same" / (digest + ".bin")).unlink()
+    received = next(row for row in history(root, "a", "same", 1)["requests"] if row["state"] == "received")
+    assert not received["has_archive"]
+
+
+def test_protocol_events_visible_without_archive_and_no_payload_leak(tmp_path, monkeypatch):
+    import json
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO events VALUES (?,?,?)", ("a", 150, json.dumps(
+            {"id":150,"charger_id":"same","kind":"ocpp","action":"DiagnosticsStatusNotification",
+             "direction":"in","at":"2026-12-03T00:00:00Z","diagnostic_status":"Uploaded",
+             "payload":{"location":"https://secret.test/private"}})))
+    auth = str(tmp_path / "auth.sqlite")
+    provision(auth, "administrator", "test-password-long-enough", "admin", "tenant-a")
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_DATABASE", auth)
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_TENANT", "tenant-a")
+    app = create_app(db, allowed_source_ids=("a",), diagnostics_root=tmp_path / "missing")
+    with _authenticated(app, "administrator") as client:
+        result = client.get("/chargers/a/same/diagnostics")
+        assert result.status_code == 200
+        assert "Uploaded" in result.text and "Sin archivos recibidos" in result.text
+        assert "secret.test" not in result.text and "no un recibo" in result.text
+        assert client.get("/chargers/a/same/diagnostics?event_page=0").status_code == 422

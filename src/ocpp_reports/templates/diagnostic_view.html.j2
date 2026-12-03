@@ -1,3 +1,4 @@
+{% autoescape true %}
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Diagnósticos · {{ charger_id }} · {{ title }}</title>
@@ -41,3 +42,5 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;ba
 {% if truncated %}<p class="muted">Vista previa limitada a 128 KiB; la búsqueda no incluye el resto del archivo.</p>{% endif %}
 <pre tabindex="0" aria-label="Contenido del archivo">{{ content if content else 'Sin texto coincidente.' }}</pre>{% endif %}
 </section></main></body></html>
+
+{% endautoescape %}

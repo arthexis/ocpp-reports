@@ -1014,11 +1014,14 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
 
     @app.get("/chargers/{source_id}/{charger_id}/diagnostics", response_class=HTMLResponse)
     def charger_diagnostics(request: Request, source_id: str, charger_id: str,
-                            tz: str | None = None, page: int = Query(1, ge=1, le=1000)):
+                            tz: str | None = None, page: int = Query(1, ge=1, le=1000),
+                            event_page: int = Query(1, ge=1, le=1000)):
         zone = _diagnostic_scope(request, source_id, charger_id, tz)
         try:
             result = diagnostic_view.history(diagnostic_root, source_id, charger_id, page)
-            if not result["total"] and not result["request_total"]:
+            result.update(diagnostic_view.protocol_history(
+                warehouse, diagnostic_root, source_id, charger_id, event_page))
+            if not result["total"] and not result["request_total"] and not result["protocol_events"]:
                 data = read(source_id, charger_id, 1, skip_events=True)
                 if not any(row.get("source_id") == source_id and row.get("charger_id") == charger_id
                            for row in (*data["connectors"], *data["transactions"])):
@@ -1031,7 +1034,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             raise HTTPException(503, "Diagnostic history unavailable") from exc
         return templates.TemplateResponse(
             request, "charger_diagnostics.html.j2",
-            {**_diagnostic_context(source_id, charger_id, zone), **result, "page": page},
+            {**_diagnostic_context(source_id, charger_id, zone), **result,
+             "page": page, "event_page": event_page},
             headers=diagnostic_headers)
 
     def _diagnostic_archive(source_id, charger_id, digest):

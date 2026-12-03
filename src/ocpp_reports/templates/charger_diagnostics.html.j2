@@ -1,3 +1,4 @@
+{% autoescape true %}
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Diagnósticos · {{ charger_id }} · {{ title }}</title>
@@ -43,9 +44,19 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;ba
 <section><h2>Solicitudes de carga directa</h2>
 <p class="muted">La solicitud no acredita recepción. Los archivos reenviados pueden no tener una solicitud asociada.</p>
 {% set labels = {'pending':'Pendiente','expired':'Expirada','revoked':'Revocada','received':'Recibida'} %}
-<div class="scroll"><table><thead><tr><th>Solicitud</th><th>Expiración</th><th>Estado</th><th>Archivo</th></tr></thead><tbody>
-{% for item in requests %}<tr><td>{{ item.request_id }}</td><td>{{ item.expires_at|display_date(timezone) }}</td><td>{{ labels.get(item.state,'Desconocido') }}{% if item.state == 'received' and not item.has_archive %} (archivo no registrado){% endif %}</td><td>{% if item.has_archive %}<a href="{{ history_url }}/{{ item.sha256 }}?tz={{ timezone|urlencode }}">Ver</a>{% else %}—{% endif %}</td></tr>
+<div class="scroll"><table><thead><tr><th>Solicitud</th><th>Ventana de carga</th><th>Recibo Collector</th><th>Archivo</th></tr></thead><tbody>
+{% for item in requests %}<tr><td>{{ item.request_id }}</td><td>{{ item.window_start|display_date(timezone) }}<br>{{ item.expires_at|display_date(timezone) }}</td><td>{{ labels.get(item.state,'Desconocido') }}{% if item.state == 'received' and not item.has_archive %} (original no disponible){% endif %}</td><td>{% if item.has_archive %}<a href="{{ history_url }}/{{ item.sha256 }}?tz={{ timezone|urlencode }}">Ver</a>{% else %}—{% endif %}</td></tr>
 {% else %}<tr><td colspan="4">Sin solicitudes en esta página.</td></tr>{% endfor %}
 </tbody></table></div>
-<nav class="pages" aria-label="Paginación">{% if page > 1 %}<a href="?tz={{ timezone|urlencode }}&amp;page={{ page - 1 }}">Anterior</a>{% endif %}<span>Página {{ page }}</span>{% if has_next %}<a href="?tz={{ timezone|urlencode }}&amp;page={{ page + 1 }}">Siguiente</a>{% endif %}</nav>
+<nav class="pages" aria-label="Paginación de archivos y solicitudes">{% if page > 1 %}<a href="?tz={{ timezone|urlencode }}&amp;event_page={{ event_page }}&amp;page={{ page - 1 }}">Anterior</a>{% endif %}<span>Página {{ page }}</span>{% if has_next %}<a href="?tz={{ timezone|urlencode }}&amp;event_page={{ event_page }}&amp;page={{ page + 1 }}">Siguiente</a>{% endif %}</nav>
+</section>
+<section id="diagnostic-ocpp"><h2>Eventos OCPP de diagnóstico</h2>
+<p class="muted">GetDiagnostics y DiagnosticsStatusNotification del mismo origen y cargador. Uploaded es una declaración del cargador, no un recibo del Collector. OCPP 1.6 no incluye el identificador de la solicitud en la notificación; las coincidencias de ventana son únicamente contexto temporal, no una asociación confirmada. Si varias solicitudes coinciden, no se elige ninguna.</p>
+<div class="scroll"><table><thead><tr><th>Fecha</th><th>Evento</th><th>Dirección</th><th>Estado informado</th><th>Solicitud candidata</th></tr></thead><tbody>
+{% for event in protocol_events %}<tr><td>{{ event.at|display_date(timezone) }}</td><td>{{ event.action }} · #{{ event.event_id }}</td><td>{{ 'Cargador → CSMS' if event.direction == 'in' else 'CSMS → Cargador' if event.direction == 'out' else 'Desconocida' }}</td><td>{% if event.action == 'DiagnosticsStatusNotification' and event.direction != 'out' %}{{ event.diagnostic_status or 'No exportado' }}{% else %}—{% endif %}</td><td>{% if event.correlation == 'temporal' %}{{ event.candidate_request }} <span class="muted">(temporal)</span>{% elif event.correlation == 'ambiguous' %}Ambigua{% else %}—{% endif %}</td></tr>
+{% else %}<tr><td colspan="5">Sin eventos de diagnóstico registrados en esta página.</td></tr>{% endfor %}
+</tbody></table></div>
+<nav class="pages" aria-label="Paginación de eventos OCPP">{% if event_page > 1 %}<a href="?tz={{ timezone|urlencode }}&amp;page={{ page }}&amp;event_page={{ event_page - 1 }}#diagnostic-ocpp">Anterior</a>{% endif %}<span>Página {{ event_page }}</span>{% if protocol_has_next %}<a href="?tz={{ timezone|urlencode }}&amp;page={{ page }}&amp;event_page={{ event_page + 1 }}#diagnostic-ocpp">Siguiente</a>{% endif %}</nav>
 </section></main></body></html>
+
+{% endautoescape %}

@@ -13,9 +13,11 @@ from pathlib import PurePosixPath
 
 from .diagnostic_archive import validate
 from .diagnostic_body import validate_archive, safe_name, MEMBERS
-from .diagnostic_requests import MAXIMUM
+from .diagnostic_requests import MAXIMUM, TTL
 
 PAGE_SIZE = 25
+EVENT_PAGE_SIZE = 50
+DIAGNOSTIC_STATES = frozenset({"Idle", "Uploading", "Uploaded", "UploadFailed"})
 PREVIEW_BYTES = 128 * 1024
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 TEXT = {".log", ".txt", ".json", ".xml", ".csv", ".ini", ".conf", ".cfg", ".yaml", ".yml"}
@@ -67,15 +69,116 @@ def history(root, source, cp, page):
                    FROM upload_requests WHERE source=? AND cp=? ORDER BY expires DESC,id
                    LIMIT ? OFFSET ?""", (*params, PAGE_SIZE, offset)):
                 entry = dict(row)
-                entry["expires_at"] = datetime.fromtimestamp(entry.pop("expires"), timezone.utc).isoformat()
+                expires = entry.pop("expires")
+                entry["expires_at"] = datetime.fromtimestamp(expires, timezone.utc).isoformat()
+                # Reservations use the fixed two-hour TTL; this is a window,
+                # not a persisted CSMS dispatch timestamp.
+                entry["window_start"] = datetime.fromtimestamp(expires - TTL, timezone.utc).isoformat()
                 if entry["state"] == "pending" and row["expires"] <= now:
                     entry["state"] = "expired"
-                # Only link receipts whose exact archive record exists.
-                entry["has_archive"] = bool(entry["state"] == "received" and db.execute(
-                    "SELECT 1 FROM diagnostics WHERE source=? AND cp=? AND digest=? AND size=?",
-                    (*params, entry["sha256"], entry["bytes"])).fetchone())
+                # A receipt and original must agree on exact source, CP,
+                # digest and size. Uploaded notifications cannot establish this.
+                entry["has_archive"] = False
+                if entry["state"] == "received" and isinstance(entry["sha256"], str):
+                    try:
+                        found = archive_record(root, source, cp, entry["sha256"])
+                        entry["has_archive"] = bool(found and found[0]["bytes"] == entry["bytes"])
+                    except (OSError, ValueError, sqlite3.Error):
+                        pass
                 result["requests"].append(entry)
         result["has_next"] = max(result["total"], result["request_total"]) > offset + PAGE_SIZE
+    return result
+
+
+def _event_timestamp(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.timestamp() if parsed.utcoffset() is not None else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def _candidate_requests(root, source, cp, events):
+    """Annotate only a unique reservation window; OCPP 1.6 has no request ID
+    in DiagnosticsStatusNotification. Never present temporal context as proof.
+    """
+    if not (root / "index.sqlite3").exists():
+        return
+    with closing(_connect(root)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='upload_requests'").fetchone():
+            return
+        for event in events:
+            at = _event_timestamp(event["at"])
+            if at is None or event["direction"] not in ("in", "out"):
+                continue
+            if event["action"] == "DiagnosticsStatusNotification" and event["direction"] != "in":
+                continue
+            matches = db.execute(
+                """SELECT id FROM upload_requests
+                   WHERE source=? AND cp=? AND expires>=? AND expires<=?
+                   ORDER BY expires,id LIMIT 2""",
+                (source, cp, at, at + TTL)).fetchall()
+            if len(matches) == 1:
+                event["candidate_request"] = matches[0]["id"]
+                event["correlation"] = "temporal"
+            elif len(matches) > 1:
+                event["correlation"] = "ambiguous"
+
+
+def protocol_history(warehouse, root, source, cp, page):
+    """Read a bounded, sanitized slice of local and replicated diagnostic events.
+
+    Local immutable event identity takes precedence over replicated copies.
+    Legacy records without direction/status remain explicitly unknown.
+    """
+    validate(source, cp)
+    result = {"protocol_events": [], "protocol_has_next": False}
+    if not warehouse.is_file():
+        return result
+    with closing(sqlite3.connect(warehouse.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        pieces, parameters = [], []
+        where = ("source_id=? AND CASE WHEN json_valid(payload) THEN "
+                 "json_extract(payload,'$.charger_id')=? AND "
+                 "json_extract(payload,'$.action') IN ('GetDiagnostics','DiagnosticsStatusNotification') "
+                 "AND json_extract(payload,'$.kind')='ocpp' ELSE 0 END")
+        if "events" in tables:
+            pieces.append("SELECT event_id,payload FROM events WHERE " + where)
+            parameters.extend((source, cp))
+        if "collector_latest" in tables:
+            remote = ("SELECT CAST(json_extract(payload,'$.id') AS INTEGER) AS event_id,payload "
+                      "FROM collector_latest WHERE kind='event' AND " + where)
+            if "events" in tables:
+                remote += (" AND NOT EXISTS (SELECT 1 FROM events l WHERE l.source_id=collector_latest.source_id"
+                           " AND l.event_id=CAST(json_extract(collector_latest.payload,'$.id') AS INTEGER))")
+            pieces.append(remote)
+            parameters.extend((source, cp))
+        if not pieces:
+            return result
+        rows = db.execute(
+            """SELECT event_id,json_extract(payload,'$.at') AS at,
+                      json_extract(payload,'$.action') AS action,
+                      json_extract(payload,'$.direction') AS direction,
+                      json_extract(payload,'$.diagnostic_status') AS diagnostic_status
+               FROM (""" + " UNION ALL ".join(pieces) + """)
+               ORDER BY julianday(at) DESC,event_id DESC LIMIT ? OFFSET ?""",
+            (*parameters, EVENT_PAGE_SIZE + 1, (page - 1) * EVENT_PAGE_SIZE)).fetchall()
+    events = []
+    for row in rows[:EVENT_PAGE_SIZE]:
+        entry = dict(row)
+        if entry["direction"] not in ("in", "out"):
+            entry["direction"] = None
+        status = entry["diagnostic_status"]
+        if (entry["action"] != "DiagnosticsStatusNotification" or entry["direction"] != "in"
+                or not isinstance(status, str) or status not in DIAGNOSTIC_STATES):
+            entry["diagnostic_status"] = None
+        entry.update(candidate_request=None, correlation="none")
+        events.append(entry)
+    _candidate_requests(root, source, cp, events)
+    result.update(protocol_events=events, protocol_has_next=len(rows) > EVENT_PAGE_SIZE)
     return result
 
 
