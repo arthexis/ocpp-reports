@@ -31,16 +31,42 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:65vh;overflow:auto;ba
 <p class="muted">Recibido {{ archive.received_at|display_date(timezone) }} · {{ archive.bytes }} B</p>
 <p class="muted">SHA-256: {{ archive.sha256 }}</p>
 <a href="{{ history_url }}/{{ archive.sha256 }}/download?tz={{ timezone|urlencode }}">Descargar original</a></section>
+<section id="diagnostic-analysis"><h2>Resumen automático</h2>
+<p class="muted">Reglas locales de análisis de texto. Los hallazgos son indicios, no un diagnóstico confirmado.</p>
+{% if analysis is none %}
+<a href="?tz={{ timezone|urlencode }}&amp;analysis=1{% if selected %}&amp;member={{ selected.index }}{% endif %}#diagnostic-analysis">Analizar paquete</a>
+{% elif analysis.unavailable %}
+<p>El paquete no admite análisis de texto seguro.</p>
+{% else %}
+<div class="stats">
+<div class="stat"><span class="muted">Líneas con errores</span><strong>{{ analysis.errors }}</strong></div>
+<div class="stat"><span class="muted">Líneas con advertencias</span><strong>{{ analysis.warnings }}</strong></div>
+<div class="stat"><span class="muted">Archivos de texto analizados</span><strong>{{ analysis.scanned }} / {{ analysis.eligible }}</strong></div>
+</div>
+<p class="muted">{{ analysis.bytes }} B · {{ analysis.lines }} líneas examinadas{% if analysis.skipped %} · {{ analysis.skipped }} archivos de texto omitidos{% endif %}.</p>
+{% if analysis.partial %}<p class="muted">Cobertura parcial: límites de archivos, bytes, líneas o codificación. Se analizan hasta 16 archivos, 128 KiB por archivo y 1 MiB en total.</p>{% endif %}
+{% if analysis.groups %}
+<div class="scroll"><table><thead><tr><th>Hallazgo</th><th>Nivel</th><th>Líneas</th><th>Referencias</th></tr></thead><tbody>
+{% for group in analysis.groups %}<tr><td>{{ group.label }}</td><td>{{ group.severity_label }}</td><td>{{ group.count }}</td><td>{% for ref in group.references %}<div><a href="?tz={{ timezone|urlencode }}&amp;member={{ ref.member }}&amp;line={{ ref.line }}#log-line">{{ ref.name }}:{{ ref.line }}</a></div>{% endfor %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% elif analysis.scanned %}<p>No se detectaron coincidencias en las líneas analizadas. Esto no acredita que el cargador funcione correctamente.</p>
+{% else %}<p>No hay texto compatible para analizar.</p>{% endif %}
+{% endif %}
+</section>
 <section><h2>Explorador de archivos</h2>
 {% if members %}<form method="get" class="controls">
 <input type="hidden" name="tz" value="{{ timezone }}">
 <label>Archivo ({{ members|length }})<select name="member">{% for item in members %}<option value="{{ item.index }}" {% if selected and item.index == selected.index %}selected{% endif %}>{{ item.name }} · {{ item.bytes }} B</option>{% endfor %}</select></label>
+{% if focus %}<a href="?tz={{ timezone|urlencode }}&amp;member={{ selected.index }}">Ver archivo completo (vista previa)</a>{% endif %}
 <label>Buscar en vista previa<input name="q" type="search" maxlength="200" value="{{ q }}" placeholder="Texto o error"></label>
 <button type="submit">Ver / buscar</button></form>{% endif %}
 {% if selected %}<h2>{{ selected.name }}</h2>{% endif %}
 {% if notice %}<p class="muted">{{ notice }}</p>{% else %}
 {% if truncated %}<p class="muted">Vista previa limitada a 128 KiB; la búsqueda no incluye el resto del archivo.</p>{% endif %}
-<pre tabindex="0" aria-label="Contenido del archivo">{{ content if content else 'Sin texto coincidente.' }}</pre>{% endif %}
+<pre tabindex="0" aria-label="Contenido del archivo">{% if focus %}{% for number, row in focus.before %}{{ number }}: {{ row }}
+{% endfor %}<mark id="log-line">{{ focus.line }}: {{ focus.text }}</mark>
+{% for number, row in focus.after %}{{ number }}: {{ row }}
+{% endfor %}{% else %}{{ content if content else 'Sin texto coincidente.' }}{% endif %}</pre>{% endif %}
 </section></main></body></html>
 
 {% endautoescape %}

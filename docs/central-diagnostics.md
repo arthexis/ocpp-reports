@@ -108,3 +108,24 @@ causation (local/non-Collector requests may also exist). Overlapping windows
 are ambiguous and are not assigned. Forwarded archives without a direct
 reservation remain separate; no filename or timestamp heuristic declares
 an exact receipt.
+
+
+### Bounded automatic findings (P3)
+
+Opening an archive automatically classifies explicit error/warning/failure
+signals in supported UTF-8 text prefixes using local deterministic rules
+(NTP/time synchronization, DNS, TLS/certificates, OCPP, network, general).
+This is a triage aid, not a vendor-specific parser, root-cause diagnosis or
+health certificate. Healthy informational messages and zero-error counters
+are not findings. The counts are matched lines, not distinct incidents.
+Each finding group links to up to three original member/line references,
+with a short surrounding context in the same authenticated viewer; findings
+do not copy raw log lines into a separate summary or persistent index.
+Coverage reports files, bytes and lines examined, skipped or truncated data.
+The analyzer reads at most 16 text members, 128 KiB per member, 1 MiB total
+and 4096 characters per line for matching, with no extraction or external
+service calls. Archive structural validation remains bounded by the existing
+upload constraints. Binary/non-UTF-8 text is omitted. No matches does not
+prove health. Reopening the summary is explicit on member/search navigation
+to avoid rescanning the archive during ordinary browsing. No new persistent
+service, cache, schema or dependency is needed.

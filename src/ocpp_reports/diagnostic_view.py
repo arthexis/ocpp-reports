@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 from .diagnostic_archive import validate
 from .diagnostic_body import validate_archive, safe_name, MEMBERS
 from .diagnostic_requests import MAXIMUM, TTL
+from . import diagnostic_analysis
 
 PAGE_SIZE = 25
 EVENT_PAGE_SIZE = 50
@@ -214,24 +215,39 @@ def _member(name, size, index):
             "index": index, "text": PurePosixPath(name).suffix.lower() in TEXT}
 
 
-def _text(stream, size, query):
+def _text(stream, size, query, line=None):
     raw = stream.read(PREVIEW_BYTES + 1)
     if b"\x00" in raw:
-        return "", False, "Archivo binario; descargue el original."
+        return "", False, "Archivo binario; descargue el original.", None
     truncated = len(raw) > PREVIEW_BYTES or size > PREVIEW_BYTES
     content = raw[:PREVIEW_BYTES].decode("utf-8", errors="replace")
-    if query:
-        content = "\n".join(line for line in content.splitlines()
-                            if query.casefold() in line.casefold())
-    return content, truncated, None
+    focus = None
+    if line is not None:
+        # Preserve original numbering; do not combine line focus with search.
+        original = content.splitlines()
+        if not 1 <= line <= len(original):
+            raise IndexError("No such line in preview")
+        start = max(1, line - 3)
+        stop = min(len(original), line + 3)
+        focus = {"before": [(i, original[i - 1]) for i in range(start, line)],
+                 "line": line, "text": original[line - 1],
+                 "after": [(i, original[i - 1]) for i in range(line + 1, stop + 1)]}
+        content = ""
+    elif query:
+        content = "\n".join(row for row in content.splitlines()
+                            if query.casefold() in row.casefold())
+    return content, truncated, None, focus
 
 
-def preview(path, filename, member, query):
+def preview(path, filename, member, query, *, analyze=False, line=None):
     """Validate legacy archives too, then read one selected text member only."""
-    result = dict(members=[], selected=None, content="", truncated=False, notice=None)
+    result = dict(members=[], selected=None, content="", truncated=False, notice=None,
+                  analysis=None, focus=None)
 
     def choose(entries, opener):
         result["members"] = entries
+        if analyze:
+            result["analysis"] = diagnostic_analysis.analyze(entries, opener)
         if member is None:
             selected = next((e for e in entries if e["text"]), entries[0] if entries else None)
         else:
@@ -243,8 +259,8 @@ def preview(path, filename, member, query):
             result["notice"] = "No hay vista previa de texto para este archivo."
             return
         with opener(selected["index"]) as stream:
-            result["content"], result["truncated"], result["notice"] = _text(
-                stream, selected["bytes"], query)
+            result["content"], result["truncated"], result["notice"], result["focus"] = _text(
+                stream, selected["bytes"], query, line)
 
     try:
         with path.open("rb") as source:
@@ -272,6 +288,7 @@ def preview(path, filename, member, query):
                             if e.isfile()], lambda i: archive.extractfile(entries[i]))
     except (OSError, ValueError, EOFError, tarfile.TarError, zipfile.BadZipFile,
             RuntimeError, NotImplementedError, OverflowError):
-        result.update(members=[], selected=None, content="", truncated=False,
+        result.update(members=[], selected=None, content="", truncated=False, focus=None,
+                      analysis={"unavailable": True} if analyze else None,
                       notice="Vista previa no disponible para este paquete. Descargue el original.")
     return result

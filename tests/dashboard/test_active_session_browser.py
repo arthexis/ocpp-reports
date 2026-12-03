@@ -1516,6 +1516,12 @@ def test_offline_chromium_diagnostic_history_and_viewer(tmp_path, monkeypatch):
                     page.get_by_role("link", name="Ver", exact=True).click()
                     assert page.get_by_role("heading", name="Explorador de archivos").is_visible()
                     assert "WARN NTP delayed" in page.locator("pre").inner_text()
+                    assert page.get_by_role("heading", name="Resumen automático").is_visible()
+                    page.get_by_role("link", name="logs/system.log:2").click()
+                    assert page.locator("#log-line").inner_text() == "2: WARN NTP delayed"
+                    assert page.get_by_role("link", name="Analizar paquete").is_visible()
+                    page.get_by_role("link", name="Analizar paquete").click()
+                    assert page.get_by_role("link", name="logs/system.log:2").is_visible()
                     page.get_by_role("searchbox", name="Buscar en vista previa").fill("NTP")
                     page.get_by_role("button", name="Ver / buscar").click()
                     assert page.locator("pre").inner_text() == "WARN NTP delayed"

@@ -243,3 +243,101 @@ def test_protocol_events_visible_without_archive_and_no_payload_leak(tmp_path, m
         assert "Uploaded" in result.text and "Sin archivos recibidos" in result.text
         assert "secret.test" not in result.text and "no un recibo" in result.text
         assert client.get("/chargers/a/same/diagnostics?event_page=0").status_code == 422
+
+
+def test_analysis_rules_are_conservative_and_reference_original_lines():
+    from ocpp_reports.diagnostic_analysis import analyze, classify
+
+    lines = (
+        "INFO NTP synchronization successful\n"
+        "INFO DNS resolved host\n"
+        "INFO errors=0 warnings: 0\n"
+        "WARN NTP synchronization delayed\n"
+        "ERROR DNS resolution failed\n"
+        "TLS certificate expired\n"
+        "WARN OCPP WebSocket disconnected\n"
+        "network unreachable\n"
+        "ERROR vendor service stopped\n"
+    ).encode()
+    assert classify("INFO no errors") is None
+    assert classify("INFO 0 errors") is None
+    assert classify("INFO DNS lookup successful") is None
+    result = analyze([{"index": 0, "name": "system.log", "bytes": len(lines), "text": True}],
+                     lambda _: io.BytesIO(lines))
+    assert result["scanned"] == 1 and not result["partial"]
+    assert result["matched"] == 6 and result["warnings"] == 2 and result["errors"] == 4
+    assert {g["category"] for g in result["groups"]} == {"ntp","dns","tls","ocpp","network","general"}
+    ntp = next(g for g in result["groups"] if g["category"] == "ntp")
+    assert ntp["references"] == [{"member":0,"name":"system.log","line":4}]
+    assert "synchronization delayed" not in str(result)
+
+
+@pytest.mark.parametrize("kind", ["zip", "tar", "tar.gz"])
+def test_package_analysis_and_focus(tmp_path, kind):
+    from ocpp_reports.diagnostic_view import preview
+
+    path = tmp_path / "archive.bin"
+    path.write_bytes(package(kind))
+    view = preview(path, "report." + kind, None, "", analyze=True)
+    assert view["analysis"]["scanned"] == 1
+    group, = view["analysis"]["groups"]
+    assert group["category"] == "ntp"
+    ref, = group["references"]
+    assert ref["line"] == 2
+    focused = preview(path, "report." + kind, ref["member"], "", line=ref["line"])
+    assert focused["focus"]["text"] == "WARN NTP delayed"
+    assert focused["focus"]["line"] == 2
+    assert focused["analysis"] is None
+    with pytest.raises(IndexError):
+        preview(path, "report." + kind, ref["member"], "", line=100)
+
+
+def test_analysis_budgets_binary_and_partial_line():
+    from ocpp_reports.diagnostic_analysis import (
+        analyze, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MAX_REFERENCES)
+
+    payload = b"WARN NTP delayed\n" * 10000
+    entries = [{"index": i, "name": str(i)+".log", "bytes":len(payload), "text":True}
+               for i in range(20)]
+    opened = []
+    def opener(i):
+        opened.append(i)
+        return io.BytesIO(payload)
+    result = analyze(entries, opener)
+    assert len(opened) <= MAX_FILES
+    assert result["bytes"] <= MAX_TOTAL_BYTES
+    assert result["partial"] and result["scanned"] < result["eligible"]
+    assert result["groups"][0]["count"] == result["matched"]
+    assert len(result["groups"][0]["references"]) == MAX_REFERENCES
+    assert result["matched"] <= (MAX_FILE_BYTES // len(b"WARN NTP delayed\n")) * len(opened)
+    raw = b"ERROR\x00binary"
+    binary = analyze([{"index":0,"name":"binary.log","bytes":len(raw),"text":True}],
+                     lambda _:io.BytesIO(raw))
+    assert binary["partial"] and binary["skipped"] == 1 and binary["matched"] == 0
+
+
+def test_analysis_http_focus_and_scope(tmp_path, monkeypatch):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    root = tmp_path / "diagnostics"
+    payload = package("zip")
+    digest = store(root, "a", "same", "report.zip", io.BytesIO(payload))["sha256"]
+    auth = str(tmp_path / "auth.sqlite")
+    provision(auth, "administrator", "test-password-long-enough", "admin", "tenant-a")
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_DATABASE", auth)
+    monkeypatch.setenv("OCPP_REPORTS_AUTH_TENANT", "tenant-a")
+    app = create_app(db, allowed_source_ids=("a",), diagnostics_root=root)
+    url = "/chargers/a/same/diagnostics/" + digest
+    with _authenticated(app, "administrator") as client:
+        page = client.get(url)
+        assert page.status_code == 200
+        assert "Resumen automático" in page.text and "Sincronización NTP" in page.text
+        assert "logs/system.log:2" in page.text
+        focus = client.get(url, params={"member":0,"line":2})
+        assert focus.status_code == 200
+        assert '<mark id="log-line">2: WARN NTP delayed</mark>' in focus.text
+        assert "Analizar paquete" in focus.text
+        assert client.get(url, params={"line":2}).status_code == 422
+        assert client.get(url, params={"member":0,"line":2,"q":"NTP"}).status_code == 422
+        assert client.get(url, params={"member":0,"line":100}).status_code == 404
+        assert client.get(url.replace("/a/", "/b/"), params={"analysis":1}).status_code == 404

@@ -1051,13 +1051,21 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
     def charger_diagnostic_view(request: Request, source_id: str, charger_id: str,
                                 digest: str, tz: str | None = None,
                                 member: int | None = Query(None, ge=0, le=4095),
-                                q: str = Query("", max_length=200)):
+                                q: str = Query("", max_length=200),
+                                analysis: bool | None = None,
+                                line: int | None = Query(None, ge=1, le=131073)):
         zone = _diagnostic_scope(request, source_id, charger_id, tz)
         archive, path = _diagnostic_archive(source_id, charger_id, digest)
+        if line is not None and (member is None or q):
+            raise HTTPException(422, "Line focus requires a member and no search query")
+        # Automatically summarize the initial archive page. Other navigation
+        # avoids rescanning every member unless the operator asks again.
+        run_analysis = analysis if analysis is not None else member is None and not q
         try:
-            view = diagnostic_view.preview(path, archive["filename"], member, q)
+            view = diagnostic_view.preview(path, archive["filename"], member, q,
+                                           analyze=run_analysis, line=line)
         except IndexError:
-            raise HTTPException(404, "Diagnostic member not found") from None
+            raise HTTPException(404, "Diagnostic member or line not found") from None
         return templates.TemplateResponse(
             request, "diagnostic_view.html.j2",
             {**_diagnostic_context(source_id, charger_id, zone), **view,
