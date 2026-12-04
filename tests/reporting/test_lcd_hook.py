@@ -172,3 +172,81 @@ def test_new_session_does_not_show_prior_session_complete():
     assert len(frames) == 1
     assert frames[0]["line2"].startswith("Charging")
     assert states["abc|ABB|1"]["tx"] == 10
+
+
+@pytest.mark.parametrize("charge_sounds", [False, True])
+def test_worker_distinguishes_charge_boundaries_without_replaying(
+    tmp_path, monkeypatch, charge_sounds,
+):
+    from ocpp_reports import lcd_hook
+
+    # A first snapshot, then a true start, a refresh, and a verified stop.
+    snapshots = iter([
+        data(c1="Preparing", tx=False),
+        data(),
+        data(),
+        data(c1="Available", tx=False, stop=NOW - timedelta(seconds=10)),
+        data(c1="Available", tx=False, stop=NOW - timedelta(seconds=10)),
+    ])
+    monkeypatch.setattr(lcd_hook, "snapshot", lambda *args, **kw: next(snapshots))
+    monkeypatch.setattr(lcd_hook, "transaction_timeline", lambda *args, **kw: {"points": []})
+    state = tmp_path / "state.json"
+    calls = []
+
+    def fake_run(args, **kw):
+        if args[0] == "sound":
+            # Output happens only after the durable marker for the transition.
+            calls.append((args, lcd_hook.read_state(state)["abc|ABB|1"]["state"]))
+        return type("Result", (), {"returncode": 0})()
+
+    counts = [one_cycle(tmp_path / "db", state, lcd="lcd", sound="sound",
+                        run=fake_run, now=NOW, charge_sounds=charge_sounds)["transitions"]
+              for _ in range(5)]
+    assert counts == [0, 1, 0, 1, 0]
+    assert [name for _, name in calls] == ["Charging", "Complete"]
+    if not charge_sounds:
+        assert [argv for argv, _ in calls] == [["sound", "ok"], ["sound", "ok"]]
+        return
+
+    expected_signature = [[587.33, .085, .035], [739.99, .085, .045], [659.25, .14, .2]]
+    expected_tails = [
+        [[659.25, .075, .025], [880, .12, .14]] * 2
+        + [[659.25, .075, .025], [880, .15, 0]],
+        [[659.25, .085, .025], [440, .14, .14]] * 2
+        + [[659.25, .085, .025], [440, .18, 0]],
+    ]
+    for (argv, _), tail in zip(calls, expected_tails, strict=True):
+        assert argv[:3] == ["sound", "play", "--sequence"]
+        assert len(argv) == 4
+        assert json.loads(argv[3]) == {
+            "format": "gway-piano-v1", "notes": expected_signature + tail,
+        }
+
+
+def test_charge_sequences_do_not_override_other_cues():
+    from ocpp_reports.lcd_hook import _sound_argv
+
+    for state, cue in [("Preparing", "notice"), ("Faulted", "warning"),
+                       ("Unavailable", "warning"), ("EmergencyStop", "error")]:
+        assert _sound_argv("sound", state, cue, charge_sounds=True) == ["sound", cue]
+
+
+def test_rejected_charge_sequence_is_not_retried_or_replaced(tmp_path, monkeypatch, capsys):
+    from ocpp_reports import lcd_hook
+
+    snapshots = iter([data(c1="Preparing", tx=False), data(), data()])
+    monkeypatch.setattr(lcd_hook, "snapshot", lambda *args, **kw: next(snapshots))
+    monkeypatch.setattr(lcd_hook, "transaction_timeline", lambda *args, **kw: {"points": []})
+    calls = []
+
+    def fake_run(args, **kw):
+        calls.append(args[:3])
+        return type("Result", (), {"returncode": int(args[0] == "sound")})()
+
+    for _ in range(3):
+        one_cycle(tmp_path / "db", tmp_path / "state.json", lcd="lcd", sound="sound",
+                  run=fake_run, now=NOW, charge_sounds=True)
+    assert [argv for argv in calls if argv[0] == "sound"] == [
+        ["sound", "play", "--sequence"]
+    ]
+    assert "sound forwarding unconfirmed (no fallback/retry)" in capsys.readouterr().err
