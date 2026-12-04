@@ -760,7 +760,11 @@ def lcd_hook_command(
     sound: str = typer.Option("sound", "--sound"),
     interval: int = typer.Option(30, "--interval", min=10, max=300),
     once: bool = typer.Option(False, "--once"),
+    charge_sounds: bool = typer.Option(
+        False, "--charge-sounds", help="Use distinct LCD Sound sequences for charge start and finish."
+    ),
 ) -> None:
     """Publish bounded charging status frames through the authenticated LCD route."""
     from .lcd_hook import run_worker
-    run_worker(database, state, lcd=lcd, sound=sound, interval=interval, once=once)
+    run_worker(database, state, lcd=lcd, sound=sound, interval=interval, once=once,
+               charge_sounds=charge_sounds)

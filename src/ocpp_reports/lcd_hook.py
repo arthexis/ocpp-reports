@@ -26,6 +26,31 @@ ACTIVE = {"Preparing", "Charging"}
 ERROR = {"Faulted", "Unavailable"}
 SOUNDS = {"Preparing": "notice", "Charging": "ok", "Complete": "ok",
           "Faulted": "warning", "Unavailable": "warning", "EmergencyStop": "error"}
+# The same signature is played once, followed by three event-specific pairs.
+CHARGE_MOTIF = (
+    (587.33, 0.085, 0.035),
+    (739.99, 0.085, 0.045),
+    (659.25, 0.14, 0.2),
+)
+CHARGE_SEQUENCES = {
+    "Charging": (
+        (659.25, 0.075, 0.025),
+        (880, 0.12, 0.14),
+        (659.25, 0.075, 0.025),
+        (880, 0.12, 0.14),
+        (659.25, 0.075, 0.025),
+        (880, 0.15, 0),
+    ),
+    "Complete": (
+        (659.25, 0.085, 0.025),
+        (440, 0.14, 0.14),
+        (659.25, 0.085, 0.025),
+        (440, 0.14, 0.14),
+        (659.25, 0.085, 0.025),
+        (440, 0.18, 0),
+    ),
+}
+
 MAX_DISPLAYS = 16
 DEFAULT_DB = Path("/var/lib/ocpp-reports/warehouse.sqlite")
 DEFAULT_STATE = Path("/var/lib/ocpp-reports/lcd-hook-state.json")
@@ -240,7 +265,19 @@ def transitions(before, after):
     return result
 
 
-def one_cycle(database, state, *, lcd, sound, run=subprocess.run, now=None):
+def _sound_argv(sound, state, earcon, *, charge_sounds):
+    tail = CHARGE_SEQUENCES.get(state) if charge_sounds else None
+    if tail is None:
+        return [str(sound), earcon]
+    payload = json.dumps(
+        {"format": "gway-piano-v1", "notes": CHARGE_MOTIF + tail},
+        separators=(",", ":"),
+    )
+    return [str(sound), "play", "--sequence", payload]
+
+
+def one_cycle(database, state, *, lcd, sound, charge_sounds=False,
+              run=subprocess.run, now=None):
     now = now or datetime.now(timezone.utc)
     data = snapshot(Path(database), transaction_limit=500, skip_events=True)
     # A projected SoC endpoint alone is not evidence of a recent reading.
@@ -281,14 +318,19 @@ def one_cycle(database, state, *, lcd, sound, run=subprocess.run, now=None):
     result = run([str(lcd), "reports", payload], timeout=18, capture_output=True, check=False)
     if result.returncode:
         raise RuntimeError("LCD reports forwarding unconfirmed (no fallback/retry)")
-    for _key, earcon in transitions(previous, statuses):
-        # No retry for an uncertain sound, even if the transport times out.
-        run([str(sound), earcon], timeout=18, capture_output=True, check=False)
-    return {"frames": len(frames), "transitions": len(transitions(previous, statuses))}
+    changes = transitions(previous, statuses)
+    for key, earcon in changes:
+        # No retry or fallback for an uncertain sound, even if transport times out.
+        command = _sound_argv(sound, statuses[key]["state"], earcon, charge_sounds=charge_sounds)
+        result = run(command, timeout=18, capture_output=True, check=False)
+        if result.returncode:
+            print("lcd-hook: sound forwarding unconfirmed (no fallback/retry)",
+                  file=sys.stderr, flush=True)
+    return {"frames": len(frames), "transitions": len(changes)}
 
 
 def run_worker(database=DEFAULT_DB, state=DEFAULT_STATE, *,
-               lcd="lcd", sound="sound", interval=30, once=False):
+               lcd="lcd", sound="sound", interval=30, once=False, charge_sounds=False):
     if not 10 <= interval <= 300:
         raise ValueError("invalid refresh interval")
     # One producer owns the persisted state and remote output at a time.
@@ -301,7 +343,7 @@ def run_worker(database=DEFAULT_DB, state=DEFAULT_STATE, *,
         while True:
             started = time.monotonic()
             try:
-                one_cycle(database, state, lcd=lcd, sound=sound)
+                one_cycle(database, state, lcd=lcd, sound=sound, charge_sounds=charge_sounds)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
                 # A failed cycle never triggers a local hardware fallback.
                 print(f"lcd-hook: {exc}", file=sys.stderr, flush=True)
