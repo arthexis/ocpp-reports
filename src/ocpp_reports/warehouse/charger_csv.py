@@ -100,7 +100,40 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
                 (source_id, charger_id)).fetchone()
             if row and row[0]:
                 location = row[0]
-    return [by_id[key] for key in sorted(by_id)], location
+    return [by_id[key] for key in sorted(by_id)
+            if transaction_id is not None or not _legacy_placeholder(by_id[key])], location
+
+
+def _legacy_placeholder(tx: dict) -> bool:
+    """Exclude evidence-free Django import placeholders from bulk charging CSV.
+
+    Do not infer duplicates from dates, IDs, or missing energy alone. Keep the
+    stored record and individual transaction export for audit and diagnostics.
+    """
+    provenance = tx.get("historical_provenance")
+    quality = tx.get("quality")
+    return (
+        isinstance(provenance, dict)
+        and provenance.get("producer") == "arthexis-django-sqlite"
+        and provenance.get("table") == "ocpp_transaction"
+        and provenance.get("archive_tag") == "primary"
+        and provenance.get("ocpp_transaction_id") == ""
+        and tx.get("state") == "incomplete"
+        and tx.get("active") is False
+        and isinstance(quality, dict)
+        and quality.get("active") is False
+        and quality.get("incomplete") is True
+        and quality.get("missing_meter") is True
+        and all(tx.get(field) is None for field in (
+            "meter_start_wh", "meter_stop_wh", "energy_wh", "stopped_at",
+            "start_event_at", "start_received_at", "stop_event_at",
+            "stop_received_at", "soc_start", "soc_end", "battery_start_pct",
+            "battery_stop_pct", "live_energy_wh",
+        ))
+        and not any(tx.get(field) for field in (
+            "rfid", "meter_sample_times", "stop_reason",
+        ))
+    )
 
 
 def _check_identity(transaction: dict, charger_id: str, expected_id: int | None = None) -> int:

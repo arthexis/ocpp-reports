@@ -190,3 +190,51 @@ def test_measured_soc_and_rfid_in_both_csv_downloads(tmp_path, profile):
     for txid in (1, 2, 3):
         assert rows(client.get(f"/transactions/a/same/{txid}/report.csv")) == [
             data[0], data[txid]]
+
+
+@pytest.mark.parametrize("profile", ["vendor", "vendor-csv"])
+def test_bulk_csv_excludes_only_provenanced_legacy_placeholders(tmp_path, profile):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    base = {
+        "charger_id": "same", "connector_id": 1,
+        "started_at": "2026-05-05T12:44:39.965Z",
+        "stopped_at": None, "meter_start_wh": None, "meter_stop_wh": None,
+        "energy_wh": None, "state": "incomplete", "active": False,
+        "quality": {"active": False, "incomplete": True, "missing_meter": True},
+        "historical_provenance": {"producer": "arthexis-django-sqlite",
+            "table": "ocpp_transaction", "archive_tag": "primary",
+            "ocpp_transaction_id": ""},
+    }
+    with sqlite3.connect(db) as conn:
+        for txid, patch in (
+            (1000000001, {}),
+            (1000000002, {"started_at": "2026-05-05T12:44:40.689Z"}),
+            (1000000003, {"meter_start_wh": 0}),
+            (1000000004, {"historical_provenance": {**base["historical_provenance"],
+                                                     "ocpp_transaction_id": "123"}}),
+            (1000000005, {"historical_provenance": None}),
+            (1000000006, {"soc_start": 0}),
+            (1000000007, {"rfid": "CARD"}),
+            (1000000008, {"active": True, "state": "open"}),
+            (1000000009, {"historical_provenance": {**base["historical_provenance"],
+                                                     "archive_tag": "failover-2025"}}),
+            (1000000010, {"start_event_at": base["started_at"]}),
+            (1000000011, {"meter_sample_times": [{"event_at": base["started_at"]}]}),
+        ):
+            tx = {**base, **patch, "id": txid}
+            if txid == 1000000002:
+                conn.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
+                             ("a", "transaction", f"same:{txid}", 99, json.dumps(tx)))
+            else:
+                conn.execute("INSERT INTO current_transactions VALUES (?,?,?,?,?,?,?,?)",
+                             ("a", "same", txid, 0, 1, "digest", json.dumps(tx),
+                              "2026-11-01T12:00:00Z"))
+    client = TestClient(create_app(db, allowed_source_ids=("a",), csv_profile=profile))
+    data = rows(client.get("/chargers/a/same/report.csv"))
+    assert len(data) == 47 + 9
+    for txid in (1000000001, 1000000002):
+        assert len(rows(client.get(f"/transactions/a/same/{txid}/report.csv"))) == 2
+    for txid in range(1000000003, 1000000012):
+        assert rows(client.get(f"/transactions/a/same/{txid}/report.csv"))[1] in data
+    assert data[1][6] == "0"  # completed zero-energy transaction retained
