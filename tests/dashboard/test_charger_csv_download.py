@@ -12,7 +12,7 @@ from ocpp_reports.dashboard_login import route_permission
 from ocpp_reports.dashboard_auth import Permission
 from ocpp_reports.warehouse.schema import _schema
 from ocpp_reports.warehouse.collector_schema import ensure_collector_schema
-from ocpp_reports.reports.vendor_common import HEADERS
+from ocpp_reports.warehouse.charger_csv import CHARGER_HEADERS
 
 
 def rows(response):
@@ -73,10 +73,10 @@ def test_csv_download_all_rows_exact_scope_and_safe_cells(tmp_path):
     assert "attachment;" in response.headers["content-disposition"]
     assert response.headers["content-type"].startswith("text/csv")
     data = rows(response)
-    assert tuple(data[0]) == HEADERS
+    assert tuple(data[0]) == CHARGER_HEADERS
     assert len(data) == 47  # 46 sessions, including beyond the HTML's page 1
     assert data[1] == ["'=BAD()", "1", "2026-11-01 04:00:00", "2026-11-01 05:00:00",
-                       "100", "101", "0", "", "", "'=SUM(1,1)"]
+                       "100", "101", "0", "", "", "'=SUM(1,1)", ""]
     assert data[-1][1] == "2" and data[-1][6] == ""  # provisional, never fabricated
     assert "99999" not in response.text
     assert "Otro cliente" not in response.text
@@ -91,7 +91,7 @@ def test_empty_known_charger_header_only_and_legacy_layout(tmp_path):
     app = create_app(db, allowed_source_ids=("a",), csv_profile="vendor-csv")
     client = TestClient(app)
     empty = client.get("/chargers/a/empty/report.csv")
-    assert empty.status_code == 200 and rows(empty) == [list(HEADERS)]
+    assert empty.status_code == 200 and rows(empty) == [list(CHARGER_HEADERS)]
     other = rows(client.get("/chargers/a/same/report.csv"))
     assert other[1][2] == "2026-11-01T10:00:00+00:00"
     assert len(other) == 47
@@ -104,7 +104,7 @@ def test_invalid_profile_and_authenticated_permission_policy(tmp_path):
     with pytest.raises(ValueError, match="CSV profile"):
         create_app(db, csv_profile="unknown")
     assert (route_permission("/chargers/a/same/report.csv", "GET")
-            == Permission.CONNECTORS_VIEW)
+            == Permission.TRANSACTIONS_VIEW)
     assert route_permission("/chargers/a/same/report.csv", "POST") is None
     assert route_permission("/chargers/a/same/anything", "GET") is None
 
@@ -156,3 +156,37 @@ def test_transaction_csv_permission():
     assert route_permission(path, "POST") is None
     assert route_permission("/transactions/a/same/1/other", "GET") is None
     assert route_permission("/transactions/a//1/report.csv", "GET") is None
+
+
+@pytest.mark.parametrize("profile", ["vendor", "vendor-csv"])
+def test_measured_soc_and_rfid_in_both_csv_downloads(tmp_path, profile):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    with sqlite3.connect(db) as conn:
+        for txid, patch in (
+            (1, {"soc_start": 0, "soc_end": 87, "battery_start_pct": 99,
+                 "battery_stop_pct": 99, "rfid": "0000ABCD"}),
+            (2, {"soc_start": None, "battery_start_pct": 22,
+                 "battery_stop_pct": 0, "rfid": "=UNTRUSTED"}),
+            (3, {"soc_end": 15}),
+        ):
+            row = conn.execute(
+                "SELECT payload FROM current_transactions WHERE source_id='a' AND transaction_id=?",
+                (txid,)).fetchone()
+            tx = json.loads(row[0])
+            tx.update(patch)
+            conn.execute(
+                "UPDATE current_transactions SET payload=? WHERE source_id='a' AND transaction_id=?",
+                (json.dumps(tx), txid))
+    client = TestClient(create_app(db, allowed_source_ids=("a",), csv_profile=profile))
+    data = rows(client.get("/chargers/a/same/report.csv"))
+    assert data[0][-1] == "RFID"
+    assert data[1][7:9] == ["0", "87"]
+    assert data[1][10] == "0000ABCD"
+    assert data[2][7:9] == ["22", "0"]
+    assert data[2][10] == "'=UNTRUSTED"
+    assert data[3][7:9] == ["", "15"]
+    assert data[3][10] == ""
+    for txid in (1, 2, 3):
+        assert rows(client.get(f"/transactions/a/same/{txid}/report.csv")) == [
+            data[0], data[txid]]

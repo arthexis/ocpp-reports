@@ -11,9 +11,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ..csv_rendering import _safe
-from ..reports.vendor_common import writer_buffer, local_date
+from ..reports.vendor_common import HEADERS, writer_buffer, local_date
 
 CSV_PROFILES = frozenset({"vendor", "vendor-csv"})
+CHARGER_HEADERS = (*HEADERS, "RFID")
 
 
 def charger_transactions(database: str | Path, *, source_id: str, charger_id: str,
@@ -111,14 +112,19 @@ def _check_identity(transaction: dict, charger_id: str, expected_id: int | None 
     return tx_id
 
 
+def _soc(tx: dict, canonical: str, legacy: str) -> object:
+    value = tx.get(canonical)
+    return tx.get(legacy) if value is None else value
+
+
 def render_charger_csv(transactions: list[dict], *, location: str, timezone: str,
                        profile: str) -> str:
-    """The two established ten-column layouts: vendor (local), vendor-csv (ISO)."""
+    """The ten established columns plus RFID, in local or ISO date format."""
     if profile not in CSV_PROFILES:
         raise ValueError("Unsupported charger CSV profile")
     zone = ZoneInfo(timezone)
     iso = profile == "vendor-csv"
-    output, writer = writer_buffer()
+    output, writer = writer_buffer(CHARGER_HEADERS)
     for tx in transactions:
         values = [
             location,
@@ -128,9 +134,10 @@ def render_charger_csv(transactions: list[dict], *, location: str, timezone: str
             tx.get("meter_start_wh"),
             tx.get("meter_stop_wh"),
             tx.get("energy_wh"),
-            tx.get("soc_start") if iso else tx.get("battery_start_pct"),
-            tx.get("soc_end") if iso else tx.get("battery_stop_pct"),
+            _soc(tx, "soc_start", "battery_start_pct"),
+            _soc(tx, "soc_end", "battery_stop_pct"),
             tx.get("stop_reason"),
+            tx.get("rfid"),
         ]
         # Unlike the offline report, location and reason can arrive from
         # tenant-owned metadata. Prevent spreadsheet formula injection.
