@@ -16,10 +16,10 @@ HEADERS = ("LOCACION", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
            "% FINAL", "RAZON FINAL")
 
 
-def writer_buffer() -> tuple[io.StringIO, csv.writer]:
+def writer_buffer(headers: tuple[str, ...] = HEADERS) -> tuple[io.StringIO, csv.writer]:
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(HEADERS)
+    writer.writerow(headers)
     return output, writer
 
 

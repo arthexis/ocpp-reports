@@ -37,3 +37,7 @@ If **only the central Collector** is rebuilt, rerunning the importer does not re
 ```bash
 python -m pytest tests/maintenance/test_import_legacy_arthexis.py -q
 ```
+
+## Historical placeholders in charger CSV
+
+The bulk dashboard charger CSV excludes the primary-archive Django records that have explicit empty original OCPP transaction identity, inactive incomplete quality, and no transaction boundary, meter, SoC, RFID or other listed session evidence beyond the imported start timestamp. These records remain in the warehouse, replication and individual transaction CSV for audit. Incomplete sessions with an original OCPP ID or any actual meter/evidence remain exportable. The 2025 archive is not subject to this rule because its original schema lacks the OCPP ID column. No rows are deleted or merged by timestamp.
