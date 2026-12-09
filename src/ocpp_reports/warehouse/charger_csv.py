@@ -103,19 +103,21 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
                 location = row[0]
     transactions = [by_id[key] for key in sorted(by_id)
                     if transaction_id is not None or not _legacy_placeholder(by_id[key])]
-    # Stable sort: transaction IDs remain ascending when end instants match.
-    # Missing end dates remain last, including legitimate unfinished sessions.
+    # Stable ID tie break; keep undated ends below dated ends but order
+    # unfinished sessions by their actual start instant, newest first.
     transactions.sort(key=_end_date_key, reverse=True)
     return transactions, location
 
 
-def _end_date_key(tx: dict) -> tuple[bool, datetime]:
-    value = tx.get("stopped_at")
+def _end_date_key(tx: dict) -> tuple[int, datetime]:
+    end = tx.get("stopped_at")
+    value = end or tx.get("started_at")
     if not value:
-        return False, datetime.min.replace(tzinfo=timezone.utc)
+        return 0, datetime.min.replace(tzinfo=timezone.utc)
     # Match local_date's parsing, but compare instants rather than the
     # displayed local clock (which can repeat at daylight-saving boundaries).
-    return True, datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    return (2 if end else 1,
+            datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc))
 
 
 def _legacy_placeholder(tx: dict) -> bool:

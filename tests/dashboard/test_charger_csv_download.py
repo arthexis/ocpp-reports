@@ -274,8 +274,44 @@ def test_bulk_csv_orders_by_end_instant_descending(tmp_path, profile):
     assert len(data) == 48
     assert [row[-1] for row in data[1:6]] == [
         "replica", "test-2", "test-3", "test-5", "test-1"]
-    assert data[-2][-1] == "test-4" and data[-2][3] == ""
-    assert data[-1][3] == "" and data[-1][1] == "2"
+    assert data[-2][3] == "" and data[-2][1] == "2"
+    assert data[-1][-1] == "test-4" and data[-1][3] == ""
     for txid, row in zip((1000000001, 2, 3, 5, 1), data[1:6]):
         assert rows(client.get(f"/transactions/a/same/{txid}/report.csv")) == [
             data[0], row]
+
+
+@pytest.mark.parametrize("profile", ["vendor", "vendor-csv"])
+def test_bulk_csv_undated_end_rows_order_by_start_then_id(tmp_path, profile):
+    db = tmp_path / "warehouse.sqlite"
+    seed(db)
+    with sqlite3.connect(db) as conn:
+        for txid, start in (
+            (1, "2026-12-01T10:00:00+02:00"),
+            (2, "2026-12-01T09:00:00Z"),
+            (3, "2026-12-01T04:00:00-05:00"),
+            (4, None),
+            (5, "2026-12-01T08:30:00Z"),
+        ):
+            payload, = conn.execute(
+                "SELECT payload FROM current_transactions WHERE source_id='a' AND transaction_id=?",
+                (txid,)).fetchone()
+            tx = json.loads(payload)
+            tx.update(started_at=start, stopped_at=None, rfid=f"undated-{txid}",
+                      state="incomplete", energy_wh=None)
+            conn.execute(
+                "UPDATE current_transactions SET payload=? WHERE source_id='a' AND transaction_id=?",
+                (json.dumps(tx), txid))
+        conn.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
+                     ("a", "transaction", "same:1000000001", 99, json.dumps({
+                         "id": 1000000001, "charger_id": "same", "connector_id": 1,
+                         "state": "incomplete", "started_at": "2026-12-01T10:00:00Z",
+                         "rfid": "replica"})))
+    client = TestClient(create_app(db, allowed_source_ids=("a",), csv_profile=profile))
+    data = rows(client.get("/chargers/a/same/report.csv"))
+    assert len(data) == 48
+    assert all(row[3] for row in data[1:41])
+    assert all(not row[3] for row in data[41:])
+    assert [row[-1] for row in data[41:]] == [
+        "replica", "undated-2", "undated-3", "undated-5", "undated-1", "", "undated-4"]
+    assert data[-1][2] == ""
