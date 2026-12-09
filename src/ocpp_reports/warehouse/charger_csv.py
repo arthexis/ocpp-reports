@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -100,8 +101,21 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
                 (source_id, charger_id)).fetchone()
             if row and row[0]:
                 location = row[0]
-    return [by_id[key] for key in sorted(by_id)
-            if transaction_id is not None or not _legacy_placeholder(by_id[key])], location
+    transactions = [by_id[key] for key in sorted(by_id)
+                    if transaction_id is not None or not _legacy_placeholder(by_id[key])]
+    # Stable sort: transaction IDs remain ascending when end instants match.
+    # Missing end dates remain last, including legitimate unfinished sessions.
+    transactions.sort(key=_end_date_key, reverse=True)
+    return transactions, location
+
+
+def _end_date_key(tx: dict) -> tuple[bool, datetime]:
+    value = tx.get("stopped_at")
+    if not value:
+        return False, datetime.min.replace(tzinfo=timezone.utc)
+    # Match local_date's parsing, but compare instants rather than the
+    # displayed local clock (which can repeat at daylight-saving boundaries).
+    return True, datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
 def _legacy_placeholder(tx: dict) -> bool:
