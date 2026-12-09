@@ -109,3 +109,66 @@ def test_stale_preview_and_isolation(stores,tmp_path):
     assert not (tmp_path/"backup").exists()
     with pytest.raises(ValueError,match="Source mismatch"):
         recovery.refresh(*stores,"another","CP",[1])
+
+
+def test_offsets_preserve_instants(stores):
+    log=stores[2]/"charger.CP.log"
+    log.write_text(log.read_text().replace("2026-06-01T13:00:00.000Z","2026-06-01T07:00:00-06:00"))
+    assert run(stores)["recoveries"][0]["stopped_at"]=="2026-06-01T13:00:00.000Z"
+
+
+def test_negative_register_rejected(stores):
+    with sqlite3.connect(stores[0]) as c:
+        c.execute("UPDATE ocpp_transaction SET meter_stop=99 WHERE id=1")
+    with pytest.raises(ValueError,match="Meter register regressed"):
+        run(stores)
+
+
+def test_failed_changefeed_rolls_back(stores,tmp_path):
+    p=run(stores)
+    with sqlite3.connect(stores[1]) as c:
+        c.executescript("""
+          DROP TRIGGER replicate_transaction_update;
+          CREATE TRIGGER replicate_transaction_update AFTER UPDATE ON current_transactions
+          BEGIN SELECT 1; END;
+        """)
+    backup=tmp_path/"private"
+    backup.mkdir(mode=0o700)
+    with pytest.raises(ValueError,match="Unexpected changefeed"):
+        run(stores,apply=True,expect_preview=p["preview_token"],backup=backup/"db")
+    assert (backup/"db").is_file()
+    assert run(stores)["would_update"]==2
+
+
+def test_completed_retry_sibling_is_audit_only(stores,tmp_path):
+    old,db,logs=stores
+    with sqlite3.connect(old) as c:
+        c.row_factory=sqlite3.Row
+        c.execute("UPDATE ocpp_transaction SET stop_time='2026-06-03 13:00:00',meter_stop=500,soc_stop=80 WHERE id=4")
+        row=c.execute("SELECT * FROM ocpp_transaction WHERE id=4").fetchone()
+        sibling=legacy.record(row,"CP","node","primary")
+    sibling.update(rfid="CARD-C",soc_end=80,historical_metadata_provenance=metadata.PROVENANCE)
+    encoded=legacy.canonical(sibling)
+    with sqlite3.connect(db) as c:
+        c.execute("INSERT INTO current_transactions VALUES (?,?,?,?,?,?,?,?)",
+                  ("node","CP",sibling["id"],0,0,"fixture",encoded,"fixture"))
+    end="2026-06-03T13:00:00.000Z"
+    frames=[
+        [2,"m13","MeterValues",{"transactionId":13,"connectorId":1,"meterValue":[{"timestamp":end,
+           "sampledValue":[{"measurand":"Energy.Active.Import.Register","value":"500","unit":"Wh","context":"Transaction.End"},
+                           {"measurand":"SoC","value":"80","unit":"Percent","context":"Transaction.End"}]}]}],
+        [2,"e13","StopTransaction",{"transactionId":13,"timestamp":end,"meterStop":500,"idTag":"CARD-C","reason":"Local"}],
+        [3,"e13",{"idTagInfo":{"status":"Accepted"}}],
+    ]
+    with (logs/"charger.CP.log").open("a") as f:
+        for a in frames:
+            f.write("2026-06-03 13:00:00.000 "+("< " if a[0]==3 else "")+json.dumps(a)+"\n")
+    p=run(stores)
+    assert p["orphan_audit"][0]["completed_siblings"]==[4]
+    assert p["would_update"]==2
+    backup=tmp_path/"private"
+    backup.mkdir(mode=0o700)
+    run(stores,apply=True,expect_preview=p["preview_token"],backup=backup/"db")
+    with sqlite3.connect(db) as c:
+        assert c.execute("SELECT payload FROM current_transactions WHERE transaction_id=?",(sibling["id"],)).fetchone()[0]==encoded
+        assert json.loads(c.execute("SELECT payload FROM current_transactions WHERE transaction_id=1000000003").fetchone()[0])["energy_wh"] is None

@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 from collections import defaultdict
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import hashlib
 import hmac
@@ -175,7 +175,8 @@ def stop_evidence(row, stop_calls, meter_calls):
 
 
 def build_plan(old, db, directory, source, cp, recover_ids, orphan_ids):
-    if not recover_ids or set(recover_ids) & set(orphan_ids) or len(set(recover_ids)) != len(recover_ids):
+    if (not recover_ids or set(recover_ids) & set(orphan_ids)
+            or len(set(recover_ids)) != len(recover_ids) or len(set(orphan_ids)) != len(orphan_ids)):
         raise ValueError("Explicit unique recovery identities required")
     if [r[0] for r in db.execute("SELECT source_id FROM sources ORDER BY source_id")] != [source]:
         raise ValueError("Source mismatch")
@@ -206,7 +207,6 @@ def build_plan(old, db, directory, source, cp, recover_ids, orphan_ids):
         raise ValueError("Reused original transaction ID")
     manifests, starts, stops, samples = scan_logs(directory, cp, ids)
     updates, evidence, previews, orphans = [], [], [], []
-    projections = {}
     for pk in sorted(reviewed):
         r = by_pk[pk]
         tx = str(r["ocpp_transaction_id"])
@@ -222,7 +222,6 @@ def build_plan(old, db, directory, source, cp, recover_ids, orphan_ids):
         if payload.get("rfid") != r["rfid"] or not r["rfid"] or payload.get("historical_metadata_provenance") != PROVENANCE:
             raise ValueError("Unverified historical metadata")
         start_refs = verify_start(r, starts[tx])
-        projections[pk] = payload
         evidence.append([pk, *row])
         if pk in orphan_ids:
             if any(payload.get(k) != v for k, v in base.items()):
@@ -233,6 +232,8 @@ def build_plan(old, db, directory, source, cp, recover_ids, orphan_ids):
             for sib in signatures[start_signature(r)]:
                 if sib["id"] == pk:
                     continue
+                if sib["physical_connector"] != sib["connector_id"]:
+                    raise ValueError("Retry sibling connector mismatch")
                 sid = str(sib["ocpp_transaction_id"])
                 verify_start(sib, starts[sid])
                 if stops[sid]:
@@ -278,6 +279,7 @@ def build_plan(old, db, directory, source, cp, recover_ids, orphan_ids):
                 raise ValueError("Archived boundary mismatch")
             updates.append((base["id"], legacy.canonical({**payload, **changed})))
         previews.append({"archive_pk": pk, "stopped_at": end, "energy_wh": energy, "soc_end": soc,
+                         "evidence": provenance,
                          "stop_calls": len(stops[tx]), "acknowledged": any(
                              x["reply"] and x["reply"]["type"] == "CALLRESULT" for x in stops[tx])})
     token = digest([VERSION, source, cp, sorted(recover_ids), sorted(orphan_ids),
@@ -320,9 +322,9 @@ def refresh(archive, warehouse, directory, source, cp, recover_ids, orphan_ids=(
                            (encoded, hashlib.sha256(encoded.encode()).hexdigest(), source, cp, txid))
             if c.rowcount != 1:
                 raise ValueError("Missing projected transaction")
-        receipts = db.execute("SELECT kind,payload FROM replication_changes WHERE source_id=? AND sequence>? ORDER BY sequence",
+        receipts = db.execute("SELECT kind,record_key,payload FROM replication_changes WHERE source_id=? AND sequence>? ORDER BY sequence",
                               (source, before)).fetchall()
-        if receipts != [("transaction", encoded) for _, encoded in updates]:
+        if receipts != [("transaction", f"{cp}:{txid}", encoded) for txid, encoded in updates]:
             raise ValueError("Unexpected changefeed receipts")
         after = db.execute("SELECT COALESCE(MAX(sequence),0) FROM replication_changes WHERE source_id=?", (source,)).fetchone()[0]
     return {**summary, "status": "updated", "updated": len(updates), "sequence_before": before, "sequence_after": after}
