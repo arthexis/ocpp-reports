@@ -73,10 +73,14 @@ def test_csv_download_all_rows_exact_scope_and_safe_cells(tmp_path):
     assert "attachment;" in response.headers["content-disposition"]
     assert response.headers["content-type"].startswith("text/csv")
     data = rows(response)
-    assert tuple(data[0]) == CHARGER_HEADERS
+    assert tuple(data[0]) == CHARGER_HEADERS == (
+        "LOCACION", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
+        "WH INICIO", "WH FINAL", "WH USADOS", "% INICIAL", "% FINAL", "RFID")
+    assert all(len(row) == 10 for row in data)
+    assert "SUM(1,1)" not in response.text
     assert len(data) == 47  # 46 sessions, including beyond the HTML's page 1
     assert data[1] == ["'=BAD()", "1", "2026-11-01 04:00:00", "2026-11-01 05:00:00",
-                       "100", "101", "0", "", "", "'=SUM(1,1)", ""]
+                       "100", "101", "0", "", "", ""]
     assert data[-1][1] == "2" and data[-1][6] == ""  # provisional, never fabricated
     assert "99999" not in response.text
     assert "Otro cliente" not in response.text
@@ -181,12 +185,13 @@ def test_measured_soc_and_rfid_in_both_csv_downloads(tmp_path, profile):
     client = TestClient(create_app(db, allowed_source_ids=("a",), csv_profile=profile))
     data = rows(client.get("/chargers/a/same/report.csv"))
     assert data[0][-1] == "RFID"
+    assert "RAZON FINAL" not in data[0] and all(len(row) == 10 for row in data)
     assert data[1][7:9] == ["0", "87"]
-    assert data[1][10] == "0000ABCD"
+    assert data[1][9] == "0000ABCD"
     assert data[2][7:9] == ["22", "0"]
-    assert data[2][10] == "'=UNTRUSTED"
+    assert data[2][9] == "'=UNTRUSTED"
     assert data[3][7:9] == ["", "15"]
-    assert data[3][10] == ""
+    assert data[3][9] == ""
     for txid in (1, 2, 3):
         assert rows(client.get(f"/transactions/a/same/{txid}/report.csv")) == [
             data[0], data[txid]]

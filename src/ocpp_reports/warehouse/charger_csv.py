@@ -15,7 +15,7 @@ from ..csv_rendering import _safe
 from ..reports.vendor_common import HEADERS, writer_buffer, local_date
 
 CSV_PROFILES = frozenset({"vendor", "vendor-csv"})
-CHARGER_HEADERS = (*HEADERS, "RFID")
+CHARGER_HEADERS = (*HEADERS[:-1], "RFID")
 
 
 def charger_transactions(database: str | Path, *, source_id: str, charger_id: str,
@@ -168,7 +168,7 @@ def _soc(tx: dict, canonical: str, legacy: str) -> object:
 
 def render_charger_csv(transactions: list[dict], *, location: str, timezone: str,
                        profile: str) -> str:
-    """The ten established columns plus RFID, in local or ISO date format."""
+    """Nine report columns plus RFID, in local or ISO date format."""
     if profile not in CSV_PROFILES:
         raise ValueError("Unsupported charger CSV profile")
     zone = ZoneInfo(timezone)
@@ -185,10 +185,8 @@ def render_charger_csv(transactions: list[dict], *, location: str, timezone: str
             tx.get("energy_wh"),
             _soc(tx, "soc_start", "battery_start_pct"),
             _soc(tx, "soc_end", "battery_stop_pct"),
-            tx.get("stop_reason"),
             tx.get("rfid"),
         ]
-        # Unlike the offline report, location and reason can arrive from
-        # tenant-owned metadata. Prevent spreadsheet formula injection.
+        # Tenant-owned location and RFID must remain spreadsheet-safe.
         writer.writerow([_safe(value) for value in values])
     return output.getvalue()
