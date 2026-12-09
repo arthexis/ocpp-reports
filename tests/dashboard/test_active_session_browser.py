@@ -1390,7 +1390,7 @@ def test_connector_connection_and_timestamp_stay_compact(
                 assert page.locator("#connectors .scroll").evaluate(
                     "(el) => el.scrollWidth <= el.clientWidth + 2"), width
                 badges = page.locator('td[data-label="Conexión"] .status')
-                assert badges.all_inner_texts() == ["Sí", "—"]
+                assert badges.all_inner_texts() == ["Sí", "Desconocida"]
                 assert page.locator(".connector-received .status-timestamp:visible").count() == (0 if width == 1024 else 2)
                 if width >= 1366:
                     conn = page.get_by_text("Conexión", exact=True).first

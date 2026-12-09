@@ -44,7 +44,7 @@ def test_recent_source_with_observed_disconnection_is_not_available(dashboard_cl
 def test_old_source_stays_neutral_despite_last_connected_true(dashboard_client_factory, dashboard_snapshot_factory):
     html = _html(dashboard_client_factory, dashboard_snapshot_factory(source_age_seconds=3600))
     assert _has_badge(html, "Estado", "Disponible", "status--historic")
-    assert _has_badge(html, "Conexión", "—", css="status--warn", titled=True)
+    assert _has_badge(html, "Conexión", "Desconocida", css="status--warn", titled=True)
     assert not _has_badge(html, "Estado", "Origen atrasado")
     assert html.count("Disponibles") == "0 estaciones · 0 conectores"
 
@@ -59,7 +59,7 @@ def test_missing_status_timestamp_does_not_invent_new_status(dashboard_client_fa
 def test_absent_source_evidence_does_not_claim_live_connectivity(dashboard_client_factory, dashboard_snapshot_factory):
     html = _html(dashboard_client_factory, dashboard_snapshot_factory(source_age_seconds=None))
     assert not _has_badge(html, "Estado", "Origen sin fecha")
-    assert _has_badge(html, "Conexión", "—", css="status--warn", titled=True)
+    assert _has_badge(html, "Conexión", "Desconocida", css="status--warn", titled=True)
 
 
 def test_timestamp_validation_and_pipeline_freshness_are_distinct():
@@ -81,9 +81,9 @@ def test_timestamp_validation_and_pipeline_freshness_are_distinct():
     [
         (1, "Sí", "status--ok", "1 estación · 1 conector", "0 estaciones · 0 conectores"),
         (0, "No", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
-        (None, "—", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
-        ("1", "—", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
-        (2, "—", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
+        (None, "Desconocida", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
+        ("1", "Desconocida", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
+        (2, "Desconocida", "status--historic", "0 estaciones · 0 conectores", "1 estación · 1 conector"),
     ],
 )
 def test_sqlite_connection_flags_drive_badges_and_counts(
@@ -208,14 +208,14 @@ def test_activity_metadata_does_not_change_raw_snapshot(dashboard_client_factory
 
 
 @pytest.mark.parametrize("view", ["individual", "station", "combined"])
-@pytest.mark.parametrize("age,flag,expected", [(3600, True, "—"), (3600, False, "—"), (None, True, "—"), (0, True, "Sí"), (0, False, "No"), (0, None, "—")])
+@pytest.mark.parametrize("age,flag,expected", [(3600, True, "Desconocida"), (3600, False, "Desconocida"), (None, True, "Desconocida"), (0, True, "Sí"), (0, False, "No"), (0, None, "Desconocida")])
 def test_connection_indicator_across_views(dashboard_client_factory, dashboard_snapshot_factory, view, age, flag, expected):
     data = dashboard_snapshot_factory(source_age_seconds=age, connected=flag)
     if view == "station":
         data["connectors"][0]["connector_id"] = 0
     page = dashboard_client_factory(data).get("/", params={"connector_view": view})
     html = DashboardHTML(page.text)
-    assert _has_badge(html, "Conexión", expected, {"Sí": "status--ok", "No": "status--off", "—": "status--warn"}[expected])
+    assert _has_badge(html, "Conexión", expected, {"Sí": "status--ok", "No": "status--off", "Desconocida": "status--warn"}[expected])
     assert not _has_badge(html, "Estado", "Origen atrasado")
     assert not _has_badge(html, "Estado", "Origen sin fecha")
 
