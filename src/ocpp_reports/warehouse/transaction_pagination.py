@@ -11,6 +11,8 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from ..dashboard_charger_scope import ChargerScope, scope_predicate
+
 
 def _local_day(value: object, zone: ZoneInfo) -> str | None:
     if not isinstance(value, str):
@@ -58,7 +60,7 @@ def transaction_page(
     date_from: str, date_to: str, zone: str,
     view: str, page: int, page_size: int = 20, connector_id: int | None = None,
     card_summary: bool = False, rfid: str | None = None, card_history: bool = False,
-    others: bool = False,
+    others: bool = False, allowed_chargers: ChargerScope = None,
 ) -> dict:
     if view not in ("success", "failed", "all", "active"):
         raise ValueError("Invalid transaction view")
@@ -90,6 +92,10 @@ def transaction_page(
     if charger_id:
         source_predicates.append("t.charger_id=?")
         source_args.append(charger_id)
+    if allowed_chargers is not None:
+        predicate, params = scope_predicate(allowed_chargers, "t.source_id", "t.charger_id")
+        source_predicates.append(predicate)
+        source_args.extend(params)
     source_clause = " AND ".join(source_predicates) if source_predicates else "1=1"
 
     # CTE covers only current projection rows, not the large event/change log.
@@ -115,7 +121,7 @@ def transaction_page(
                 " AND l.transaction_id=json_extract(t.payload,'$.id'))"
             )
         # 'charger_id' is stored in the remote JSON payload, not a column.
-        remote_source_clause = source_clause.replace("t.charger_id=?", "json_extract(t.payload,'$.charger_id')=?")
+        remote_source_clause = source_clause.replace("t.charger_id", "json_extract(t.payload,'$.charger_id')")
         remote_clause = remote_clause.replace(source_clause, remote_source_clause, 1)
         branches.append(
             "SELECT t.source_id,json_extract(t.payload,'$.charger_id') AS charger_id,"
