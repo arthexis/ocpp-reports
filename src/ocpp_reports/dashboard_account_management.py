@@ -13,6 +13,9 @@ import sqlite3
 from pathlib import Path
 
 from .dashboard_auth import Role
+from .dashboard_charger_scope import account_scope, decode_scope, encode_scope, validate_delegation
+
+UNCHANGED = object()
 
 USERNAME = re.compile(r"[A-Za-z][A-Za-z0-9._-]{2,63}\Z")
 
@@ -59,11 +62,12 @@ def list_tenant_accounts(path: str | Path, tenant: str) -> list[dict]:
         return []
     with _connect(path) as db:
         rows = db.execute(
-            "SELECT user_id,role,active,last_login_at FROM dashboard_users "
+            "SELECT user_id,role,active,last_login_at,charger_scope_json FROM dashboard_users "
             "WHERE tenant_id=? ORDER BY user_id LIMIT 500", (tenant,),
         ).fetchall()
     return [{"user_id": user_id, "role": role, "active": bool(active),
-             "last_login_at": last_login} for user_id, role, active, last_login in rows]
+             "last_login_at": last_login, "charger_scope": decode_scope(scope)}
+            for user_id, role, active, last_login, scope in rows]
 
 
 def _audit(db: sqlite3.Connection, *, actor: str, tenant: str,
@@ -92,7 +96,7 @@ def _require_actor(db: sqlite3.Connection, actor: str, tenant: str) -> None:
         "SELECT role,active FROM dashboard_users WHERE user_id=? AND tenant_id=?",
         (actor, tenant),
     ).fetchone()
-    if not row or row != (Role.ADMIN.value, 1):
+    if not row or row != (Role.ADMIN.value, 1) or account_scope(db, actor, tenant) is not None:
         raise AccountError(403, "No hay permisos administrativos vigentes.")
 
 
@@ -125,8 +129,25 @@ def _revoke(db: sqlite3.Connection, username: str, tenant: str) -> None:
     db.execute("DELETE FROM dashboard_login_attempts WHERE identity=?", (identity,))
 
 
+def _scope_change(db, actor, tenant, username, requested, eligible):
+    try:
+        actor_scope = account_scope(db, actor, tenant)
+        # Restricted admins cannot manage other accounts until a complete
+        # delegation policy is implemented. Never permit indirect escalation.
+        if actor_scope is not None:
+            raise AccountError(403, "La cuenta tiene permisos limitados.")
+        if requested is not UNCHANGED:
+            validate_delegation(requested, actor_scope, eligible)
+            db.execute("UPDATE dashboard_users SET charger_scope_json=? WHERE user_id=? AND tenant_id=?",
+                       (encode_scope(requested), username, tenant))
+    except ValueError as exc:
+        if isinstance(exc, AccountError):
+            raise
+        raise AccountError(422, "Seleccion de cargadores invalida.") from exc
+
+
 def create_account(path: str | Path, *, actor: str, tenant: str, username: str,
-                   role: str, password: str) -> None:
+                   role: str, password: str, charger_scope=UNCHANGED, eligible=frozenset()) -> None:
     username = _username(username)
     role = _role(role)
     digest = _password(password)
@@ -144,13 +165,15 @@ def create_account(path: str | Path, *, actor: str, tenant: str, username: str,
                 "INSERT INTO dashboard_users(user_id,password_hash,role,tenant_id,active) "
                 "VALUES(?,?,?,?,1)", (username, digest, role, tenant),
             )
+            _scope_change(db, actor, tenant, username, charger_scope, eligible)
             _audit(db, actor=actor, tenant=tenant, action="create", username=username)
     except sqlite3.IntegrityError as exc:
         raise AccountError(409, "No fue posible crear la cuenta con ese nombre.") from exc
 
 
 def update_account(path: str | Path, *, actor: str, tenant: str, username: str,
-                   role: str, active: bool, password: str | None) -> None:
+                   role: str, active: bool, password: str | None,
+                   charger_scope=UNCHANGED, eligible=frozenset()) -> None:
     username = _username(username)
     role = _role(role)
     if actor == username:
@@ -174,6 +197,7 @@ def update_account(path: str | Path, *, actor: str, tenant: str, username: str,
                 "UPDATE dashboard_users SET role=?,active=? WHERE user_id=? AND tenant_id=?",
                 (role, int(active), username, tenant),
             )
+        _scope_change(db, actor, tenant, username, charger_scope, eligible)
         _revoke(db, username, tenant)
         _audit(db, actor=actor, tenant=tenant, action="update", username=username)
 

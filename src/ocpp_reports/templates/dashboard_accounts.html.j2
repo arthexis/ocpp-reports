@@ -29,7 +29,7 @@ a{color:var(--accent)}.action{margin-top:1rem;display:flex;gap:.7rem;align-items
 .notice{border-left:4px solid var(--accent);background:var(--surface);padding:.85rem 1rem;margin:0 0 1rem}
 .danger-zone{border-top:1px solid var(--line);padding-top:.9rem;margin-top:1.2rem}
 .checkbox{display:flex;align-items:flex-start;gap:.55rem;margin:.75rem 0;font-size:.9rem}
-.checkbox input{margin-top:.3rem;accent-color:var(--danger)}
+.charger-scope{margin:1rem 0;border:1px solid var(--line);border-radius:8px;padding:.8rem}.charger-list{max-height:18rem;overflow:auto}.charger-list small{color:var(--muted);overflow-wrap:anywhere}.checkbox input{margin-top:.3rem;accent-color:var(--danger)}
 @media(max-width:760px){.fields,.accounts{grid-template-columns:1fr}.card{padding:1rem}}
 @media(prefers-color-scheme:dark){:root{--danger:#ef6173}input:not([type=checkbox]),select{border-color:#63798d}button{color:#071320}}
 {% include "page_geometry.css.j2" %}
@@ -39,6 +39,22 @@ a{color:var(--accent)}.action{margin-top:1rem;display:flex;gap:.7rem;align-items
 <main>
 {% if error %}<div class="alert" role="alert">{{ error|e }}</div>{% endif %}
 {% if notice %}<div class="notice" role="status">{{ notice|e }}</div>{% endif %}
+{% macro charger_selector(account, options) %}
+<fieldset class="charger-scope">
+<legend>Cargadores visibles</legend>
+<label>Visibilidad<select name="charger_mode">
+<option value="all" {% if not account or account.charger_scope is none %}selected{% endif %}>Todos los cargadores autorizados</option>
+<option value="selected" {% if account and account.charger_scope is not none %}selected{% endif %}>Solo los seleccionados</option>
+</select></label>
+<div class="charger-list">
+{% for item in options %}
+<label class="checkbox"><input type="checkbox" name="charger_key" value="{{ item.key|e }}" {% if account and account.charger_scope is not none and (item.source,item.charger) in account.charger_scope %}checked{% endif %}>
+<span>{{ (item.label or item.charger)|e }}<br><small>{{ item.source|e }} / {{ item.charger|e }}</small></span></label>
+{% else %}<p class="muted">No hay cargadores disponibles.</p>{% endfor %}
+</div>
+<p class="muted">Una selección vacía no permite ver cargadores. Los administradores con selección limitada no pueden administrar cuentas ni editar sitios compartidos.</p>
+</fieldset>
+{% endmacro %}
 <section class="card" aria-labelledby="new-account"><h2 id="new-account">Agregar cuenta</h2>
 <form action="/accounts/create" method="post" autocomplete="off">
 <input type="hidden" name="csrf_token" value="{{ csrf_token|e }}">
@@ -47,7 +63,7 @@ a{color:var(--accent)}.action{margin-top:1rem;display:flex;gap:.7rem;align-items
 <label>Permisos<select name="role" required><option value="operator">Operador (solo lectura)</option><option value="admin">Administrador (edición)</option></select></label>
 <label>Contraseña nueva<input type="password" name="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label>
 <label>Confirmar contraseña<input type="password" name="confirm_password" required minlength="12" maxlength="1024" autocomplete="new-password"></label>
-</div><div class="action"><button type="submit">Crear cuenta</button></div>
+</div>{{ charger_selector(none, charger_options) }}<div class="action"><button type="submit">Crear cuenta</button></div>
 </form><p class="muted">Mínimo 12 caracteres. El usuario solo puede pertenecer a un tenant; las contraseñas nunca se muestran después de guardarlas.</p>
 </section>
 
@@ -81,6 +97,7 @@ a{color:var(--accent)}.action{margin-top:1rem;display:flex;gap:.7rem;align-items
 <label>Confirmar contraseña nueva<input type="password" name="confirm_password" minlength="12" maxlength="1024" autocomplete="new-password"></label>
 </div>
 <p class="muted">Deja ambas contraseñas vacías para conservar la actual. El nombre del usuario no se modifica.</p>
+{{ charger_selector(account, charger_options) }}
 <button type="submit">Guardar cambios</button>
 </form>
 <div class="danger-zone"><h3>Eliminar cuenta</h3>

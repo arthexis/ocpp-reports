@@ -23,9 +23,10 @@ from .warehouse.config_history import list_snapshots, one_snapshot, render_snaps
 from .warehouse.transaction_pagination import latest_completed_charges, connector_charge_counts, transaction_page as query_transaction_page
 from .warehouse.charger_csv import CSV_PROFILES, charger_transactions, render_charger_csv
 from .dashboard_login import dashboard_account_directory, COOKIE
-from .dashboard_account_management import (AccountError, csrf_token, list_tenant_accounts,
+from .dashboard_account_management import (AccountError, UNCHANGED, csrf_token, list_tenant_accounts,
     create_account, update_account, delete_account)
 from .dashboard_auth import Permission, authorized
+from .dashboard_charger_scope import current_scope, inventory, normalize_scope
 from .diagnostic_archive import DEFAULT_ARCHIVE
 from . import diagnostic_view
 from .site_metadata import (site_for_charger, editable_sites, editable_customers, save_site,
@@ -476,7 +477,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         """Only integrated administrators can modify site contact data."""
         principal = getattr(request.state, "principal", None)
         tenant = getattr(request.app.state, "dashboard_login_tenant", "")
-        return (authorized(principal, Permission.USERS_MANAGE, tenant_id=tenant)
+        return (current_scope.get() is None
+                and authorized(principal, Permission.USERS_MANAGE, tenant_id=tenant)
                 and (allowed_source_ids is not None or tenant == "administration"))
 
     def _site_scope(request: Request, source_id: str):
@@ -532,6 +534,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             options = {"transaction_pagination": transaction_pagination} if transaction_pagination is not None else {}
             if skip_events:
                 options["skip_events"] = True
+            if current_scope.get() is not None:
+                options["allowed_chargers"] = current_scope.get()
             return snapshot(warehouse, source_id=source_id, charger_id=charger_id, limit=limit,
                             allowed_source_ids=allowed_source_ids, **options)
         except FileNotFoundError as exc:
@@ -552,13 +556,14 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                        status_code: int = 200, selected_user: str = ""):
         database, tenant, actor = _account_scope(request)
         accounts = list_tenant_accounts(database, tenant)
+        charger_options = inventory(warehouse, allowed_source_ids)
         selected_account = next((account for account in accounts if account["user_id"] == selected_user), None)
         messages = {"created": "Cuenta creada.", "updated": "Cuenta actualizada; sus sesiones anteriores fueron revocadas.",
                     "deleted": "Cuenta eliminada; sus sesiones anteriores fueron revocadas."}
         response = templates.TemplateResponse(
             request, "dashboard_accounts.html.j2",
             {"title": title, "brand_image_url": brand_image_url, "tenant": tenant, "actor": actor,
-             "accounts": accounts, "selected_account": selected_account,
+             "accounts": accounts, "selected_account": selected_account, "charger_options": charger_options,
              "csrf_token": csrf_token(request.cookies.get(COOKIE, ""), tenant),
              "notice": messages.get(notice, ""), "error": error},
             status_code=status_code,
@@ -575,20 +580,39 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
             raise HTTPException(415, "Unsupported content type")
         body = await request.body()
-        if len(body) > 8192:
+        if len(body) > 262144:
             raise HTTPException(413, "Form too large")
         try:
-            values = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=12)
+            values = parse_qs(body.decode("utf-8"), keep_blank_values=True, max_num_fields=1012)
         except (ValueError, UnicodeError) as exc:
             raise HTTPException(422, "Invalid form") from exc
-        if any(len(parts) != 1 for parts in values.values()):
+        keys = values.pop("charger_key", [])
+        if len(keys) > 1000 or "charger_keys" in values or any(len(parts) != 1 for parts in values.values()):
             raise HTTPException(422, "Duplicate form field")
         fields = {key: parts[0] for key, parts in values.items()}
+        fields["charger_keys"] = json.dumps(keys)
         expected = csrf_token(request.cookies.get(COOKIE, ""), tenant)
         submitted = fields.get("csrf_token", "")
         if not expected or not hmac.compare_digest(expected, submitted):
             raise HTTPException(403, "Invalid CSRF token")
         return fields, database, tenant, actor
+
+    def _charger_selection(fields):
+        mode = fields.get("charger_mode")
+        try:
+            keys = json.loads(fields.get("charger_keys", "[]"))
+            if mode is None and not keys:
+                return UNCHANGED, frozenset()
+            if mode not in ("all", "selected"):
+                raise ValueError("Invalid mode")
+            eligible = frozenset((row["source"], row["charger"])
+                                 for row in inventory(warehouse, allowed_source_ids))
+            selected = normalize_scope([json.loads(key) for key in keys])
+            if not selected <= eligible:
+                raise ValueError("Unknown selection")
+            return (None if mode == "all" else selected), eligible
+        except (ValueError, TypeError):
+            raise AccountError(422, "Seleccion de cargadores invalida.") from None
 
     def _password_fields(fields: dict[str, str], *, required: bool) -> str | None:
         password = fields.get("password", "")
@@ -610,9 +634,10 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         fields, database, tenant, actor = await _account_form(request)
         try:
             password = _password_fields(fields, required=True)
+            scope, eligible = _charger_selection(fields)
             create_account(database, actor=actor, tenant=tenant,
                            username=fields.get("username", ""), role=fields.get("role", ""),
-                           password=password)
+                           password=password, charger_scope=scope, eligible=eligible)
         except AccountError as exc:
             return _accounts_page(request, error=str(exc), status_code=exc.status_code)
         return RedirectResponse("/accounts?notice=created", status_code=303,
@@ -623,12 +648,13 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         fields, database, tenant, actor = await _account_form(request)
         try:
             password = _password_fields(fields, required=False)
+            scope, eligible = _charger_selection(fields)
             if fields.get("active") not in ("0", "1"):
                 raise AccountError(422, "Selecciona el estado de la cuenta.")
             update_account(database, actor=actor, tenant=tenant,
                            username=fields.get("username", ""),
                            role=fields.get("role", ""), active=fields["active"] == "1",
-                           password=password)
+                           password=password, charger_scope=scope, eligible=eligible)
         except AccountError as exc:
             return _accounts_page(request, error=str(exc), status_code=exc.status_code,
                                   selected_user=fields.get("username", ""))
@@ -763,7 +789,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                    connector.get("connector_id"))
             connector["last_charge_at"] = latest_charge_at.get(key)
             connector["charge_count"] = charge_counts.get(key, 0)
-        is_admin = not hasattr(request.state, "principal") or request.state.principal.role.value == "admin"
+        is_admin = current_scope.get() is None and (not hasattr(request.state, "principal") or request.state.principal.role.value == "admin")
         if not is_admin:
             data["events"] = []
             data["sources"] = []
@@ -1341,6 +1367,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 result = query_transaction_page(
                     db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
+                    allowed_chargers=current_scope.get(),
                     term="", status="", location="", date_from=date_from, date_to=date_to, zone=selected_zone,
                     view="all", page=page, rfid=rfid, card_history=True, others=otros,
                 )
@@ -1348,6 +1375,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 # Read only the same authorized card projection, including old sessions.
                 history = result if period == "all" else query_transaction_page(
                     db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
+                    allowed_chargers=current_scope.get(),
                     term="", status="", location="", date_from="", date_to="", zone=selected_zone,
                     view="all", page=1, rfid=rfid, card_history=True, others=otros,
                 )
@@ -1485,7 +1513,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                      limit: int = Query(100, ge=1, le=500)):
         data = read(source_id, charger_id, limit)
         principal = getattr(request.state, "principal", None)
-        if principal is not None and principal.role.value != "admin":
+        if principal is not None and (principal.role.value != "admin" or current_scope.get() is not None):
             data = {**data, "events": [], "sources": []}
         return data
 

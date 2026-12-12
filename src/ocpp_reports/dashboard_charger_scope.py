@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextvars import ContextVar
 
 ChargerIdentity = tuple[str, str]
 ChargerScope = frozenset[ChargerIdentity] | None
+current_scope: ContextVar[ChargerScope] = ContextVar("dashboard_charger_scope", default=None)
 
 
 def normalize_scope(value: object) -> ChargerScope:
@@ -85,3 +87,36 @@ def initialize_scope(db: sqlite3.Connection) -> None:
     columns = {row[1] for row in db.execute("PRAGMA table_info(dashboard_users)")}
     if "charger_scope_json" not in columns:
         db.execute("ALTER TABLE dashboard_users ADD COLUMN charger_scope_json TEXT")
+
+
+def account_scope(db: sqlite3.Connection, user: str, tenant: str) -> ChargerScope:
+    row = db.execute(
+        "SELECT charger_scope_json FROM dashboard_users WHERE user_id=? AND tenant_id=? AND active=1",
+        (user, tenant),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Account unavailable")
+    return decode_scope(row[0])
+
+
+def inventory(database, allowed_sources=None):
+    """Enumerate stable identities including historical transactions and offline stations."""
+    from pathlib import Path
+    with sqlite3.connect(Path(database).resolve().as_uri()+"?mode=ro", uri=True) as db:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        identities = set()
+        for table in ("connector_state", "current_transactions", "collector_charger_locations",
+                      "configuration_snapshots", "collector_configuration_snapshots", "report_site_assignments"):
+            if table in tables:
+                identities.update(db.execute(f"SELECT DISTINCT source_id,charger_id FROM {table}"))
+        if "collector_latest" in tables:
+            identities.update(db.execute("SELECT DISTINCT source_id,json_extract(payload,'$.charger_id') "
+                                         "FROM collector_latest WHERE kind IN ('connector','transaction','rating')"))
+        labels = {}
+        if "collector_charger_locations" in tables:
+            labels.update({(s,c):label for s,c,label in db.execute("SELECT * FROM collector_charger_locations")})
+    return [
+        {"source": s, "charger": c, "label": labels.get((s,c)), "key": json.dumps([s,c], separators=(",",":"))}
+        for s,c in sorted((s,c) for s,c in identities if isinstance(s,str) and s and isinstance(c,str) and c
+                          and (allowed_sources is None or s in allowed_sources))
+    ]
