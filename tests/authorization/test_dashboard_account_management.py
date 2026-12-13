@@ -139,14 +139,14 @@ def test_create_login_update_disable_delete_and_audit(tmp_path, monkeypatch):
             assert update.headers["location"] == "/accounts?notice=updated&user=tecnologia"
             assert 'name="username" value="tecnologia"' in admin.get(update.headers["location"]).text
             # Any role/password/account change revokes active sessions immediately.
-            assert tech.get("/accounts").status_code == 403
+            assert tech.get("/accounts", follow_redirects=False).status_code == 303
             assert tech.get("/", follow_redirects=False).status_code == 303
             login(tech, "tecnologia", NEW_PASS)
             assert tech.get("/accounts").status_code == 200
             disable = post(admin, "/accounts/update", csrf, username="tecnologia",
                            role="operator", active="0", password="", confirm_password="")
             assert disable.status_code == 303
-            assert tech.get("/accounts").status_code == 403
+            assert tech.get("/accounts", follow_redirects=False).status_code == 303
             assert tech.get("/", follow_redirects=False).status_code == 303
         deletion = post(admin, "/accounts/delete", csrf, username="tecnologia",
                         confirm="ELIMINAR")
