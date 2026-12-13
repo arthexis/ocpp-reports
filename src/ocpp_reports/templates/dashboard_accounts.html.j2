@@ -46,12 +46,14 @@ a{color:var(--accent)}.action{margin-top:1rem;display:flex;gap:.7rem;align-items
 <option value="all" {% if not account or account.charger_scope is none %}selected{% endif %}>Todos los cargadores autorizados</option>
 <option value="selected" {% if account and account.charger_scope is not none %}selected{% endif %}>Solo los seleccionados</option>
 </select></label>
+<label>Buscar cargador<input type="search" class="charger-search" placeholder="Ubicacion, satelite o ID" autocomplete="off"></label>
 <div class="charger-list">
 {% for item in options %}
+{% if loop.changed(item.source) %}<h3>{{ item.source|e }}</h3>{% endif %}
 <label class="checkbox"><input type="checkbox" name="charger_key" value="{{ item.key|e }}" {% if account and account.charger_scope is not none and (item.source,item.charger) in account.charger_scope %}checked{% endif %}>
 <span>{{ (item.label or item.charger)|e }}<br><small>{{ item.source|e }} / {{ item.charger|e }}</small></span></label>
 {% else %}<p class="muted">No hay cargadores disponibles.</p>{% endfor %}
-</div>
+</div><p class="muted" aria-live="polite" data-selection-count></p>
 <p class="muted">Una selección vacía no permite ver cargadores. Los administradores con selección limitada no pueden administrar cuentas ni editar sitios compartidos.</p>
 </fieldset>
 {% endmacro %}
@@ -116,4 +118,31 @@ a{color:var(--accent)}.action{margin-top:1rem;display:flex;gap:.7rem;align-items
 </article>
 </div>
 </section>
-</main></body></html>
+</main>
+<script>
+document.querySelectorAll('.charger-scope').forEach(scope => {
+  const mode = scope.querySelector('[name="charger_mode"]');
+  const search = scope.querySelector('.charger-search');
+  const list = scope.querySelector('.charger-list');
+  const options = [...list.querySelectorAll('input[name="charger_key"]')];
+  const count = scope.querySelector('[data-selection-count]');
+  function update() {
+    const all = mode.value === 'all';
+    options.forEach(option => { option.disabled = all; });
+    if (count) count.textContent = all ? 'Todos los cargadores autorizados' :
+      options.filter(option => option.checked).length + ' cargadores seleccionados';
+  }
+  search.addEventListener('input', () => {
+    const query = search.value.toLocaleLowerCase();
+    options.forEach(option => {
+      const label = option.closest('label');
+      label.hidden = !label.textContent.toLocaleLowerCase().includes(query);
+      label.style.display = label.hidden ? 'none' : '';
+    });
+  });
+  mode.addEventListener('change', update);
+  list.addEventListener('change', update);
+  update();
+});
+</script>
+</body></html>

@@ -21,6 +21,28 @@ global event groups or inspect source-wide diagnostics. At least one
 unrestricted administrator is needed to manage accounts. The existing web
 self-edit restrictions remain in force.
 
-The current change integrates the web account editor and authenticated read
-paths. CLI scope-management parity and broader regression acceptance must be
-completed before production rollout.
+## Local CLI
+
+Inspect a scope (JSON output, null means unrestricted):
+
+```sh
+ocpp-reports accounts charger-scope --tenant administration --username operator-a
+```
+
+Replace it with an explicit selection from a JSON file containing an array of
+[source ID, charger ID] pairs. Supply the collector warehouse to validate
+identities. An empty array denies all charger data.
+
+```sh
+ocpp-reports accounts charger-scope --tenant administration --username operator-a \
+  --warehouse /var/lib/ocpp-reports/warehouse.sqlite --selection selection.json
+```
+
+Restore unrestricted access with --all. The CLI is a privileged local path;
+the dashboard source allowlist still applies on every request. Changes revoke
+sessions and record an audit action. Restricting the last unrestricted active
+administrator is refused.
+
+Upgrade every integrated dashboard sharing the authentication database before
+assigning restricted scopes. Older binaries do not enforce the new column;
+before rollback, fence those older readers or disable affected accounts.

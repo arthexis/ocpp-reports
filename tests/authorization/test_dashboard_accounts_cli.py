@@ -95,3 +95,34 @@ def test_account_database_missing_inventory_requires_explicit_path(tmp_path, mon
     result = runner.invoke(app, ["accounts", "tenants"])
     assert result.exit_code == 2
     assert "specify --database" in result.output
+
+
+def test_cli_charger_scope(tmp_path):
+    import json
+    db = tmp_path / "auth.sqlite"
+    warehouse = tmp_path / "warehouse.sqlite"
+    selection = tmp_path / "selection.json"
+    provision(str(db), "operator-a", "a-secure-test-password", "operator", "tenant-a")
+    provision(str(db), "admin-a", "a-secure-test-password", "admin", "tenant-a")
+    with sqlite3.connect(warehouse) as c:
+        c.execute("CREATE TABLE collector_charger_locations(source_id,charger_id,location)")
+        c.execute("INSERT INTO collector_charger_locations VALUES ('004','a','Audi Cumbres')")
+    with sqlite3.connect(db) as c:
+        c.execute("INSERT INTO dashboard_sessions VALUES ('token','operator-a',9999999999)")
+    args = ["accounts","charger-scope","--database",str(db),"--tenant","tenant-a","--username","operator-a"]
+    write = ["--warehouse",str(warehouse),"--selection",str(selection)]
+    assert json.loads(runner.invoke(app,args).output)["chargers"] is None
+    selection.write_text('[["004","unknown"]]')
+    assert runner.invoke(app,args+write).exit_code == 2
+    selection.write_text('[["004","a"]]')
+    result=runner.invoke(app,args+write)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["chargers"] == [["004","a"]]
+    with sqlite3.connect(db) as c:
+        assert c.execute("SELECT count(*) FROM dashboard_sessions").fetchone()[0] == 0
+        assert c.execute("SELECT action FROM dashboard_account_audit").fetchone()[0] == "charger_scope"
+    selection.write_text('[]')
+    assert json.loads(runner.invoke(app,args+write).output)["chargers"] == []
+    assert json.loads(runner.invoke(app,args+["--all"]).output)["chargers"] is None
+    assert runner.invoke(app,[*args[:-1],"admin-a",*write]).exit_code == 2
+    assert runner.invoke(app,[*args[:5],"tenant-b",*args[6:]]).exit_code == 2

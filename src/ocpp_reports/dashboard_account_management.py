@@ -129,21 +129,42 @@ def _revoke(db: sqlite3.Connection, username: str, tenant: str) -> None:
     db.execute("DELETE FROM dashboard_login_attempts WHERE identity=?", (identity,))
 
 
-def _scope_change(db, actor, tenant, username, requested, eligible):
+def set_charger_scope(db, *, actor, tenant, username, requested, eligible):
+    """Change a selection inside the caller's immediate transaction."""
     try:
-        actor_scope = account_scope(db, actor, tenant)
-        # Restricted admins cannot manage other accounts until a complete
-        # delegation policy is implemented. Never permit indirect escalation.
-        if actor_scope is not None:
-            raise AccountError(403, "La cuenta tiene permisos limitados.")
-        if requested is not UNCHANGED:
-            validate_delegation(requested, actor_scope, eligible)
-            db.execute("UPDATE dashboard_users SET charger_scope_json=? WHERE user_id=? AND tenant_id=?",
-                       (encode_scope(requested), username, tenant))
+        validate_delegation(requested, None, eligible)
+        row = db.execute(
+            "SELECT role,active,charger_scope_json FROM dashboard_users WHERE user_id=? AND tenant_id=?",
+            (username, tenant),
+        ).fetchone()
+        if row is None:
+            raise AccountError(404, "Cuenta no encontrada.")
+        encoded = encode_scope(requested)
+        if row[2] == encoded:
+            return
+        if row[0] == "admin" and row[1] and row[2] is None and encoded is not None:
+            others = db.execute(
+                "SELECT COUNT(*) FROM dashboard_users WHERE tenant_id=? AND user_id<>? "
+                "AND role='admin' AND active=1 AND charger_scope_json IS NULL",
+                (tenant, username),
+            ).fetchone()[0]
+            if not others:
+                raise AccountError(409, "Debe permanecer un administrador sin restricciones.")
+        db.execute("UPDATE dashboard_users SET charger_scope_json=? WHERE user_id=? AND tenant_id=?",
+                   (encoded, username, tenant))
+        _revoke(db, username, tenant)
+        _audit(db, actor=actor, tenant=tenant, action="charger_scope", username=username)
     except ValueError as exc:
         if isinstance(exc, AccountError):
             raise
         raise AccountError(422, "Seleccion de cargadores invalida.") from exc
+
+
+def _scope_change(db, actor, tenant, username, requested, eligible):
+    _require_actor(db, actor, tenant)
+    if requested is not UNCHANGED:
+        set_charger_scope(db, actor=actor, tenant=tenant, username=username,
+                          requested=requested, eligible=eligible)
 
 
 def create_account(path: str | Path, *, actor: str, tenant: str, username: str,

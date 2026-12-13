@@ -220,6 +220,8 @@ def attach_login(app, *, path, tenant):
             elif route.startswith("/api/v1/transactions/"):
                 identity = tuple(segments[4:6])
             elif route in ("/api/v1/charger-event-group", "/api/v1/diagnostics", "/api/v1/diagnostics/analysis"):
+                if any(len(request.query_params.getlist(key)) != 1 for key in ("source_id", "charger_id")):
+                    return JSONResponse({"detail":"Not found"}, status_code=404)
                 identity = (request.query_params.get("source_id"), request.query_params.get("charger_id"))
             elif route not in {"/", "/rfid", "/api/snapshot", "/api/v1/summary",
                               "/api/v1/connectors", "/api/v1/stations", "/api/v1/filters",

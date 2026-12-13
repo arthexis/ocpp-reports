@@ -188,3 +188,42 @@ def inventory_htpasswd(
         typer.echo(f"Inventory refused: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(json.dumps({"tenant": tenant, "accounts": accounts}, ensure_ascii=False))
+
+
+@app.command("charger-scope")
+def charger_scope(
+    username: str = typer.Option(..., "--username"),
+    tenant: str = typer.Option(..., "--tenant"),
+    database: Path | None = typer.Option(None, "--database"),
+    warehouse: Path | None = typer.Option(None, "--warehouse"),
+    selection: Path | None = typer.Option(None, "--selection", help="JSON array of [source, charger] pairs; [] denies all"),
+    all_chargers: bool = typer.Option(False, "--all"),
+) -> None:
+    """Inspect or replace a scope as a privileged local database administrator."""
+    from .dashboard_login import initialize
+    from .dashboard_charger_scope import decode_scope, encode_scope, inventory
+    from .dashboard_account_management import set_charger_scope
+    try:
+        path = _database(database)
+        if not tenant.strip() or (selection is not None and all_chargers):
+            raise ValueError("Specify a tenant and at most one of --selection or --all")
+        if selection is not None and warehouse is None:
+            raise ValueError("--selection requires --warehouse for identity validation")
+        requested = decode_scope(selection.read_text(encoding="utf-8")) if selection else None
+        eligible = frozenset((x["source"], x["charger"]) for x in inventory(warehouse)) if selection else frozenset()
+        initialize(path)
+        with sqlite3.connect(path, timeout=30) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if selection is not None or all_chargers:
+                set_charger_scope(db, actor="local-cli", tenant=tenant, username=username,
+                                  requested=requested, eligible=eligible)
+            row = db.execute("SELECT charger_scope_json FROM dashboard_users WHERE user_id=? AND tenant_id=?",
+                             (username, tenant)).fetchone()
+            if row is None:
+                raise ValueError("Unknown account in tenant")
+            output = encode_scope(decode_scope(row[0]))
+        typer.echo(json.dumps({"username": username, "tenant": tenant,
+                              "chargers": json.loads(output) if output is not None else None}))
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        typer.echo(f"Charger scope refused: {exc}", err=True)
+        raise typer.Exit(2) from exc
