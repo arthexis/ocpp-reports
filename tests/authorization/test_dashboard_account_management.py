@@ -55,7 +55,7 @@ def post(client, path, csrf, **fields):
 def test_only_admin_sees_management_and_only_own_tenant(tmp_path, monkeypatch):
     auth, app = _setup(tmp_path, monkeypatch)
     with TestClient(app, base_url=ORIGIN) as anonymous:
-        assert anonymous.get("/accounts").status_code == 403
+        assert anonymous.get("/accounts", follow_redirects=False).status_code == 303
         assert anonymous.post("/accounts/create").status_code == 403
     with TestClient(app, base_url=ORIGIN) as op:
         login(op, "operator-a", OP_PASS)
