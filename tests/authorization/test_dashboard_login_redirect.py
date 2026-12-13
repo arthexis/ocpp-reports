@@ -12,7 +12,7 @@ from ocpp_reports.dashboard_login import attach_login, provision
 ORIGIN = "https://reports.example.test"
 PASSWORD = "long-test-password"
 PAGES = ["/", "/?tab=transactions&charger=a%20b", "/rfid", "/accounts",
-         "/chargers/a/b", "/chargers/a/b/configuration", "/chargers/a/b/site",
+         "/chargers/a/b", "/chargers/a/b/configuration", "/chargers/a/b/configuration?download=false", "/chargers/a/b/site",
          "/chargers/a/b/diagnostics", "/chargers/a/b/diagnostics/" + "a"*64,
          "/connectors/a/b/1", "/transactions/a/b/123",
          "/chargers/a/b%20c?filter=%22x%22&filter=2", "/change-password"]
@@ -78,7 +78,7 @@ def test_reauthentication(session, mode):
 
 @pytest.mark.parametrize("target", ["https://evil.example/", "//evil.example/", "/%2fevil.example/",
     "/%5cevil.example/", "/chargers/a/%2e%2e", "/chargers/a/b#fragment",
-    "/login", "/logout", "/api/snapshot", "/unknown", "/chargers/a/b%0d%0a",
+    "/login", "/logout", "/api/snapshot", "/unknown", "/chargers/a/b/configuration?download=1", "/chargers/a/b%0d%0a",
     "/chargers/a/b?x=\r\nLocation:https://evil.example"])
 def test_unsafe_target(session, target):
     client, _ = session
@@ -89,7 +89,8 @@ def test_unsafe_target(session, target):
 def test_non_navigation_and_permission_denial(session):
     client, _ = session
     for path in ("/api/snapshot", "/assets/brand.png", "/chargers/a/b/report.csv",
-                 "/transactions/a/b/123/report.csv", "/unclassified"):
+                 "/transactions/a/b/123/report.csv", "/chargers/a/b/configuration?download=1",
+                 "/chargers/a/b/configuration?download=true", "/unclassified"):
         assert client.get(path, follow_redirects=False).status_code == 403
     assert client.post("/accounts/create", follow_redirects=False).status_code == 403
     assert login(client, "/accounts", username="operator").headers["location"] == "/accounts"

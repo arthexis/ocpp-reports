@@ -171,13 +171,18 @@ def route_permission(path, method):
     return None
 
 
-def _is_dashboard_page(path):
+def _is_dashboard_page(path, query=""):
     """Classified HTML navigation only; never redirect APIs, assets or downloads."""
     if path == "/change-password":
         return True
     if route_permission(path, "GET") is None:
         return False
     parts = path.split("/")
+    if len(parts) == 5 and parts[1] == "chargers" and parts[4] == "configuration":
+        # Configuration history can also return a CSV attachment on this URL.
+        download = parse_qs(query, keep_blank_values=True).get("download", ["false"])[-1]
+        if download.casefold() not in {"0", "false", "off", "no", "n", "f"}:
+            return False
     return (
         path in {"/", "/rfid", "/accounts"}
         or (parts[1] == "chargers" and (
@@ -202,7 +207,7 @@ def _safe_return_target(target):
     if (parsed.scheme or parsed.netloc or "#" in target or decoded.startswith("//")
             or chr(92) in decoded or any(ord(c) < 32 or ord(c) == 127 for c in decoded)
             or any(part in {".", ".."} for part in decoded.split("/"))
-            or not _is_dashboard_page(decoded)):
+            or not _is_dashboard_page(decoded, parsed.query)):
         return "/"
     return target
 
@@ -253,7 +258,7 @@ def attach_login(app, *, path, tenant):
         perm = route_permission(route, request.method)
         if perm is None:
             return JSONResponse({"detail":"Forbidden"},status_code=403)
-        if row is None and request.method == "GET" and _is_dashboard_page(route):
+        if row is None and request.method == "GET" and _is_dashboard_page(route, request.url.query):
             # Missing, expired and revoked sessions return to login. Invalid roles remain forbidden; APIs keep 403.
             return _login_redirect(request)
         if not authorized(principal,perm,tenant_id=tenant):

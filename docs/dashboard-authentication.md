@@ -42,6 +42,13 @@ Set `OCPP_REPORTS_AUTH_DATABASE` and `OCPP_REPORTS_AUTH_TENANT` for a
 POST `/logout` invalidates the session. HTTPS and same-origin requests are
 required for password submission and logout.
 
+Missing, expired or revoked sessions redirect protected HTML GET navigation
+to login. The validated local path and query string are restored after
+successful login (including after failed login attempts). API requests,
+downloads, assets, unclassified routes and protected writes retain their
+existing denial behavior. Authenticated accounts lacking the required
+permission are still denied; the return URL never grants additional access.
+
 ## Ansible dashboard migration
 
 Each entry in `/etc/ocpp-reports/dashboards.json` may set `auth_tenant` and
