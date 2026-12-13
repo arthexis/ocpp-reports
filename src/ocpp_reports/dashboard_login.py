@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from .dashboard_auth import Permission, Principal, Role, authorized
+from .dashboard_charger_scope import initialize_scope, decode_scope, current_scope, can_view
 
 PASSWORD_HTML = """<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cambiar contraseña · OCPP Reports</title><style>body{font:16px system-ui;background:#152638;color:white;min-height:100vh;display:grid;place-items:center}main{background:#253a50;padding:2rem;border-radius:12px;width:min(380px,90vw)}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:9px}button{background:#80baff;border:0;border-radius:6px}a{color:#bcdcff}</style><main><h1>Cambiar contraseña</h1><p><!--user--></p><!--error--><form method="post" action="/change-password"><label>Contraseña actual<input type="password" name="current_password" autocomplete="current-password" required></label><label>Nueva contraseña<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label>Confirmar nueva contraseña<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label><button type="submit">Guardar contraseña</button></form><a href="/">Volver al dashboard</a></main>"""
 HTML = """<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OCPP Reports · Login</title><style>body{font:16px system-ui;background:#152638;color:white;min-height:100vh;display:grid;place-items:center}main{background:#253a50;padding:2rem;border-radius:12px;width:min(360px,85vw)}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:9px}button{background:#80baff;border:0;border-radius:6px}</style><main><h1>OCPP Reports</h1><p>Acceso a estaciones de carga</p><!--error--><form method="post"><label>Usuario<input name="username" autocomplete="username" required></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label><button>Iniciar sesión</button></form></main>"""
@@ -32,6 +33,8 @@ def initialize(path):
         columns = {column[1] for column in db.execute("PRAGMA table_info(dashboard_users)")}
         if "last_login_at" not in columns:
             db.execute("ALTER TABLE dashboard_users ADD COLUMN last_login_at TEXT")
+
+        initialize_scope(db)
 
 def provision(path, username, password, role, tenant):
     if len(password) < 12 or not username or not tenant: raise ValueError("Invalid account")
@@ -184,13 +187,17 @@ def attach_login(app, *, path, tenant):
         if route.startswith("/api/v1/") and authorization.startswith("Bearer "):
             token = authorization[7:].strip()
         with sqlite3.connect(path) as db:
-            row = db.execute("""SELECT u.user_id,u.role,u.tenant_id FROM dashboard_sessions s JOIN dashboard_users u ON s.user_id=u.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.tenant_id=?""",(hashlib.sha256(token.encode()).hexdigest(),int(time.time()),tenant)).fetchone() if token else None
+            row = db.execute("""SELECT u.user_id,u.role,u.tenant_id,u.charger_scope_json FROM dashboard_sessions s JOIN dashboard_users u ON s.user_id=u.user_id WHERE s.token_hash=? AND s.expires>? AND u.active=1 AND u.tenant_id=?""",(hashlib.sha256(token.encode()).hexdigest(),int(time.time()),tenant)).fetchone() if token else None
         principal = None
         if row:
             try:
                 principal = Principal(row[0], Role(row[1]), frozenset({row[2]}))
             except ValueError:
                 pass
+        try:
+            request.state.charger_scope = decode_scope(row[3]) if row else None
+        except ValueError:
+            return JSONResponse({"detail":"Forbidden"},status_code=403)
         request.state.principal = principal
         perm = route_permission(route, request.method)
         if perm is None:
@@ -200,7 +207,36 @@ def attach_login(app, *, path, tenant):
             return RedirectResponse("/login", status_code=303, headers={"Cache-Control": "no-store"})
         if not authorized(principal,perm,tenant_id=tenant):
             return JSONResponse({"detail":"Forbidden"},status_code=403)
-        return await next_handler(request)
+        scope = request.state.charger_scope
+        if scope is not None:
+            # A scoped administrator keeps charger-level read permissions,
+            # but cannot delegate access or modify shared site metadata.
+            if request.method != "GET" or perm == Permission.USERS_MANAGE:
+                return JSONResponse({"detail":"Forbidden"}, status_code=403)
+            segments = route.split("/")
+            identity = None
+            if len(segments) >= 4 and segments[1] in ("chargers","connectors","transactions"):
+                identity = tuple(segments[2:4])
+            elif route.startswith("/api/v1/transactions/"):
+                identity = tuple(segments[4:6])
+            elif route in ("/api/v1/charger-event-group", "/api/v1/diagnostics", "/api/v1/diagnostics/analysis"):
+                if any(len(request.query_params.getlist(key)) != 1 for key in ("source_id", "charger_id")):
+                    return JSONResponse({"detail":"Not found"}, status_code=404)
+                identity = (request.query_params.get("source_id"), request.query_params.get("charger_id"))
+            elif route not in {"/", "/rfid", "/api/snapshot", "/api/v1/summary",
+                              "/api/v1/connectors", "/api/v1/stations", "/api/v1/filters",
+                              "/api/v1/transactions", "/api/v1/openapi.json", "/favicon.ico"} and not route.startswith("/assets/"):
+                return JSONResponse({"detail":"Forbidden"}, status_code=403)
+            if identity is not None and not can_view(scope, *identity):
+                return JSONResponse({"detail":"Not found"}, status_code=404)
+        token = current_scope.set(scope)
+        try:
+            response = await next_handler(request)
+            if scope is not None:
+                response.headers["Cache-Control"] = "no-store"
+            return response
+        finally:
+            current_scope.reset(token)
 
     @app.post("/api/v1/session/rotate")
     async def rotate_session(request: Request):

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .transaction_pagination import transaction_page
 from .active_sessions import attach_active_links
+from ..dashboard_charger_scope import ChargerScope, scope_predicate
 
 
 
@@ -38,7 +39,7 @@ def _add_connector_zero_energy_rollups(connectors: list[dict]) -> None:
 def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | None = None,
              limit: int = 100, allowed_source_ids: tuple[str, ...] | None = None,
              transaction_limit: int | None = None,
-             transaction_pagination: dict | None = None, skip_events: bool = False) -> dict:
+             transaction_pagination: dict | None = None, skip_events: bool = False, allowed_chargers: ChargerScope = None) -> dict:
     if transaction_limit is None:
         transaction_limit = limit
     if not 1 <= transaction_limit <= 500:
@@ -53,6 +54,10 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
         if allowed_source_ids is not None:
             where.append("source_id IN (" + ",".join("?" for _ in allowed_source_ids) + ")")
             args.extend(allowed_source_ids)
+        if allowed_chargers is not None:
+            visible_sources = sorted({source for source, _ in allowed_chargers})
+            where.append("source_id IN (" + ",".join("?" for _ in visible_sources) + ")" if visible_sources else "0=1")
+            args.extend(visible_sources)
         if source_id:
             where.append("source_id=?")
             args.append(source_id)
@@ -62,7 +67,17 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
         where, args = source_filter()
         return (" WHERE " + " AND ".join(where) if where else ""), args
 
+    def charger_filter(where, args, column="charger_id"):
+        if allowed_chargers is not None:
+            predicate, values = scope_predicate(allowed_chargers, "source_id", column)
+            where.append(predicate)
+            args.extend(values)
+
     scope_clause, scope_args = source_clause()
+    remote_where, remote_args = source_filter()
+    charger_filter(remote_where, remote_args, "json_extract(payload,'$.charger_id')")
+    remote_clause = " WHERE " + " AND ".join(remote_where) if remote_where else ""
+
     path = Path(database).resolve()
     if not path.is_file():
         raise FileNotFoundError(f"Warehouse not found: {path}")
@@ -89,6 +104,7 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
         connectors = []
         if "connector_state" in tables:
             where, args = source_filter()
+            charger_filter(where, args)
             if charger_id:
                 where.append("charger_id=?")
                 args.append(charger_id)
@@ -105,6 +121,7 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
             if table not in tables:
                 return []
             where, args = source_filter()
+            charger_filter(where, args, "charger_id" if table == "current_transactions" else "json_extract(payload, '$.charger_id')")
             if charger_id:
                 where.append("charger_id=?" if table == "current_transactions" else "json_extract(payload, '$.charger_id')=?")
                 args.append(charger_id)
@@ -121,20 +138,20 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
             # The HTML view pages transactions separately in SQLite and
             # needs only a bounded recent event sample. Avoid materializing
             # the potentially very large replicated transaction/event history.
-            where_prefix = " AND " if scope_clause else " WHERE "
+            where_prefix = " AND " if remote_clause else " WHERE "
             if transaction_pagination is None:
                 # The public API exposes only a bounded recent snapshot.
                 # Fetching all collector history consumed >130 MiB on the
                 # production watchtower even when callers requested 100 rows.
                 remote = list(db.execute(
                     "SELECT source_id,kind,record_key,payload FROM collector_latest"
-                    + scope_clause + where_prefix + "kind IN ('connector','rating')"
-                    + " ORDER BY source_id,kind,record_key", scope_args,
+                    + remote_clause + where_prefix + "kind IN ('connector','rating')"
+                    + " ORDER BY source_id,kind,record_key", remote_args,
                 ))
-                transaction_filter = scope_clause + where_prefix + "kind='transaction'"
-                event_filter = scope_clause + where_prefix + "kind='event'"
-                transaction_args = list(scope_args)
-                event_args = list(scope_args)
+                transaction_filter = remote_clause + where_prefix + "kind='transaction'"
+                event_filter = remote_clause + where_prefix + "kind='event'"
+                transaction_args = list(remote_args)
+                event_args = list(remote_args)
                 if charger_id:
                     predicate = " AND json_extract(payload,'$.charger_id')=?"
                     transaction_filter += predicate
@@ -160,11 +177,11 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
             else:
                 remote = list(db.execute(
                     "SELECT source_id,kind,record_key,payload FROM collector_latest"
-                    + scope_clause + where_prefix + "kind IN ('connector','rating')"
-                    + " ORDER BY source_id,kind,record_key", scope_args,
+                    + remote_clause + where_prefix + "kind IN ('connector','rating')"
+                    + " ORDER BY source_id,kind,record_key", remote_args,
                 ))
-                event_clause = scope_clause + where_prefix + "kind='event'"
-                event_args = list(scope_args)
+                event_clause = remote_clause + where_prefix + "kind='event'"
+                event_args = list(remote_args)
                 if charger_id:
                     event_clause += " AND json_extract(payload,'$.charger_id')=?"
                     event_args.append(charger_id)
@@ -287,7 +304,7 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
         if transaction_pagination is not None:
             pagination_result = transaction_page(
                 db, tables, source_id=source_id, charger_id=charger_id,
-                allowed_source_ids=allowed_source_ids, **transaction_pagination,
+                allowed_source_ids=allowed_source_ids, allowed_chargers=allowed_chargers, **transaction_pagination,
             )
             transactions = pagination_result["transactions"]
         for connector in connectors:
