@@ -8,14 +8,14 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from .dashboard_auth import Permission, Principal, Role, authorized
 from .dashboard_charger_scope import initialize_scope, decode_scope, current_scope, can_view
 
 PASSWORD_HTML = """<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cambiar contraseña · OCPP Reports</title><style>body{font:16px system-ui;background:#152638;color:white;min-height:100vh;display:grid;place-items:center}main{background:#253a50;padding:2rem;border-radius:12px;width:min(380px,90vw)}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:9px}button{background:#80baff;border:0;border-radius:6px}a{color:#bcdcff}</style><main><h1>Cambiar contraseña</h1><p><!--user--></p><!--error--><form method="post" action="/change-password"><label>Contraseña actual<input type="password" name="current_password" autocomplete="current-password" required></label><label>Nueva contraseña<input type="password" name="new_password" autocomplete="new-password" minlength="12" required></label><label>Confirmar nueva contraseña<input type="password" name="confirm_password" autocomplete="new-password" minlength="12" required></label><button type="submit">Guardar contraseña</button></form><a href="/">Volver al dashboard</a></main>"""
-HTML = """<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OCPP Reports · Login</title><style>body{font:16px system-ui;background:#152638;color:white;min-height:100vh;display:grid;place-items:center}main{background:#253a50;padding:2rem;border-radius:12px;width:min(360px,85vw)}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:9px}button{background:#80baff;border:0;border-radius:6px}</style><main><h1>OCPP Reports</h1><p>Acceso a estaciones de carga</p><!--error--><form method="post"><label>Usuario<input name="username" autocomplete="username" required></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label><button>Iniciar sesión</button></form></main>"""
+HTML = """<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OCPP Reports · Login</title><style>body{font:16px system-ui;background:#152638;color:white;min-height:100vh;display:grid;place-items:center}main{background:#253a50;padding:2rem;border-radius:12px;width:min(360px,85vw)}label,input,button{display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:9px}button{background:#80baff;border:0;border-radius:6px}</style><main><h1>OCPP Reports</h1><p>Acceso a estaciones de carga</p><!--error--><form method="post" action="/login"><!--next--><label>Usuario<input name="username" autocomplete="username" required></label><label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label><button>Iniciar sesión</button></form></main>"""
 COOKIE = "reports_session"
 
 def initialize(path):
@@ -171,6 +171,62 @@ def route_permission(path, method):
     return None
 
 
+def _is_dashboard_page(path, query=""):
+    """Classified HTML navigation only; never redirect APIs, assets or downloads."""
+    if path == "/change-password":
+        return True
+    if route_permission(path, "GET") is None:
+        return False
+    parts = path.split("/")
+    if len(parts) == 5 and parts[1] == "chargers" and parts[4] == "configuration":
+        # Configuration history can also return a CSV attachment on this URL.
+        download = parse_qs(query, keep_blank_values=True).get("download", ["false"])[-1]
+        if download.casefold() not in {"0", "false", "off", "no", "n", "f"}:
+            return False
+    return (
+        path in {"/", "/rfid", "/accounts"}
+        or (parts[1] == "chargers" and (
+            len(parts) == 4
+            or (len(parts) == 5 and parts[4] in {"site", "configuration", "diagnostics"})
+            or (len(parts) == 6 and parts[4] == "diagnostics")))
+        or (parts[1] in {"connectors", "transactions"} and len(parts) == 5)
+    )
+
+
+def _safe_return_target(target):
+    """Accept only local, classified page URLs, never a network-path reference."""
+    if not target or not target.startswith("/") or target.startswith("//"):
+        return "/"
+    if any(ord(c) <= 32 or ord(c) == 127 for c in target) or chr(92) in target:
+        return "/"
+    try:
+        parsed = urlsplit(target)
+        decoded = unquote(parsed.path, errors="strict")
+    except (ValueError, UnicodeError):
+        return "/"
+    if (parsed.scheme or parsed.netloc or "#" in target or decoded.startswith("//")
+            or chr(92) in decoded or any(ord(c) < 32 or ord(c) == 127 for c in decoded)
+            or any(part in {".", ".."} for part in decoded.split("/"))
+            or not _is_dashboard_page(decoded, parsed.query)):
+        return "/"
+    return target
+
+
+def _login_redirect(request):
+    raw_path = request.scope.get("raw_path")
+    target = quote(raw_path, safe="/%:@!$&'()*+,;=-._~") if raw_path else quote(request.url.path, safe="/")
+    if request.url.query:
+        target += "?" + request.url.query
+    target = _safe_return_target(target)
+    location = "/login" if target == "/" else "/login?" + urlencode({"next": target})
+    return RedirectResponse(location, status_code=303, headers={"Cache-Control": "no-store"})
+
+
+def _login_html(target, error=""):
+    hidden = '<input type="hidden" name="next" value="' + html.escape(target, quote=True) + '">'
+    return HTML.replace("<!--next-->", hidden).replace("<!--error-->", error)
+
+
 def attach_login(app, *, path, tenant):
     initialize(path)
     app.state.dashboard_login_db = path
@@ -202,9 +258,9 @@ def attach_login(app, *, path, tenant):
         perm = route_permission(route, request.method)
         if perm is None:
             return JSONResponse({"detail":"Forbidden"},status_code=403)
-        if row is None and request.method == "GET" and route == "/":
+        if row is None and request.method == "GET" and _is_dashboard_page(route, request.url.query):
             # Missing, expired and revoked sessions return to login. Invalid roles remain forbidden; APIs keep 403.
-            return RedirectResponse("/login", status_code=303, headers={"Cache-Control": "no-store"})
+            return _login_redirect(request)
         if not authorized(principal,perm,tenant_id=tenant):
             return JSONResponse({"detail":"Forbidden"},status_code=403)
         scope = request.state.charger_scope
@@ -281,7 +337,9 @@ def attach_login(app, *, path, tenant):
         return response
 
     @app.get("/login")
-    async def login_page(): return HTMLResponse(HTML,headers={"Cache-Control":"no-store"})
+    async def login_page(request: Request):
+        target = _safe_return_target(request.query_params.get("next", ""))
+        return HTMLResponse(_login_html(target), headers={"Cache-Control": "no-store"})
     @app.post("/login")
     async def login(request: Request):
         if request.url.scheme != "https" or request.headers.get("origin") != str(request.base_url).rstrip("/"):
@@ -291,12 +349,13 @@ def attach_login(app, *, path, tenant):
         fields=parse_qs((await request.body()).decode(),max_num_fields=5)
         username=fields.get("username",[""])[0]
         password=fields.get("password",[""])[0]
+        target = _safe_return_target(fields.get("next", [""])[0])
         with sqlite3.connect(path) as db:
             now = int(time.time())
             identity = hashlib.sha256((tenant + ":" + username.casefold()).encode()).hexdigest()
             attempt = db.execute("SELECT failures,window_start,locked_until FROM dashboard_login_attempts WHERE identity=?", (identity,)).fetchone()
             if attempt and attempt[2] > now:
-                return HTMLResponse(HTML.replace("<!--error-->", "<p role='alert'>Intenta más tarde</p>"), status_code=429, headers={"Retry-After": str(attempt[2]-now), "Cache-Control": "no-store"})
+                return HTMLResponse(_login_html(target, "<p role='alert'>Intenta más tarde</p>"), status_code=429, headers={"Retry-After": str(attempt[2]-now), "Cache-Control": "no-store"})
             row=db.execute("SELECT password_hash FROM dashboard_users WHERE user_id=? AND tenant_id=? AND active=1",(username,tenant)).fetchone()
             valid=False
             if row:
@@ -318,7 +377,7 @@ def attach_login(app, *, path, tenant):
                     locked_until=excluded.locked_until""",
                     (identity, failures, window_start, locked_until),
                 )
-                return HTMLResponse(HTML.replace("<!--error-->","<p role='alert'>Credenciales incorrectas</p>"),status_code=401)
+                return HTMLResponse(_login_html(target, "<p role='alert'>Credenciales incorrectas</p>"),status_code=401, headers={"Cache-Control": "no-store"})
             db.execute("DELETE FROM dashboard_login_attempts WHERE identity=?", (identity,))
             db.execute("DELETE FROM dashboard_sessions WHERE expires<=?", (now,))
             token=secrets.token_urlsafe(32)
@@ -327,7 +386,7 @@ def attach_login(app, *, path, tenant):
             db.execute("UPDATE dashboard_users SET last_login_at=? "
                        "WHERE user_id=? AND tenant_id=?",
                        (datetime.fromtimestamp(now, timezone.utc).isoformat(), username, tenant))
-        response=RedirectResponse("/",status_code=303)
+        response=RedirectResponse(target,status_code=303)
         response.set_cookie(COOKIE,token,secure=True,httponly=True,samesite="lax",max_age=43200)
         response.headers["Cache-Control"]="no-store"
         return response
@@ -353,7 +412,7 @@ def attach_login(app, *, path, tenant):
     async def password_page(request: Request):
         account = current_account(request)
         if account is None:
-            return RedirectResponse("/login", status_code=303)
+            return _login_redirect(request)
         return HTMLResponse(PASSWORD_HTML.replace("<!--user-->", html.escape(account[0])), headers={"Cache-Control": "no-store"})
 
     @app.post("/change-password")

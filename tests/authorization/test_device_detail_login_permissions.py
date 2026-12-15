@@ -51,8 +51,8 @@ def test_auth_sessions_allow_device_pages_without_widening_event_access(tmp_path
     app = create_app(warehouse, allowed_source_ids=("a",))
 
     with TestClient(app, base_url="https://reports.example.test") as guest:
-        assert guest.get("/chargers/a/same").status_code == 403
-        assert guest.get("/connectors/a/same/1").status_code == 403
+        assert guest.get("/chargers/a/same", follow_redirects=False).status_code == 303
+        assert guest.get("/connectors/a/same/1", follow_redirects=False).status_code == 303
         assert guest.get("/api/v1/charger-event-group", params={
             "source_id": "a", "charger_id": "same", "first_event_id": 1,
         }).status_code == 403

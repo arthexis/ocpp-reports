@@ -163,7 +163,8 @@ def test_configuration_page_selects_historical_versions_and_is_source_scoped(tmp
         assert response.status_code == 303
 
     with TestClient(app, base_url="https://reports.example.test") as browser:
-        assert browser.get(configuration_url).status_code == 403
+        assert browser.get(configuration_url, follow_redirects=False).status_code == 303
+        assert browser.get(configuration_url + "?event_id=2&download=1", follow_redirects=False).status_code == 403
         login(browser, "basic")
         assert browser.get(configuration_url).status_code == 403
         assert browser.get(configuration_url + "?event_id=2").status_code == 403

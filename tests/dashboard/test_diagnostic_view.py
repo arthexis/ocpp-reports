@@ -52,7 +52,9 @@ def test_diagnostics_history_preview_download_and_scope(tmp_path, monkeypatch, k
     base = "/chargers/a/same/diagnostics"
     detail = base + "/" + digest
     with TestClient(app, base_url="https://reports.example.test") as guest:
-        assert guest.get(base).status_code == 403
+        assert guest.get(base, follow_redirects=False).status_code == 303
+        assert guest.get(detail, follow_redirects=False).status_code == 303
+        assert guest.get(detail + "/download", follow_redirects=False).status_code == 403
     for username in ("operator", "customer"):
         with _authenticated(app, username) as client:
             for url in (base, detail, detail + "/download"):

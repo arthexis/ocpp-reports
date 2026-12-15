@@ -128,7 +128,7 @@ def test_login_route_methods_and_transaction_shape(tmp_path):
         assert client.get("/transactions/source/charger/123/extra").status_code == 403
         assert client.get("/transactions/").status_code == 403
         assert client.post("/logout", headers=headers, follow_redirects=False).status_code == 303
-        assert client.get("/transactions/source/charger/123").status_code == 403
+        assert client.get("/transactions/source/charger/123", follow_redirects=False).status_code == 303
 
 
 def test_invalid_database_role_fails_closed(tmp_path):
