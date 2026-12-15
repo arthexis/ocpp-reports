@@ -100,14 +100,19 @@
   become: true
 
 - name: Verify CSMS read-only export as Reports service account
+  # Run only the probe as the service account; Ansible's module and temporary
+  # files remain under root instead of the intentionally homeless service user.
   ansible.builtin.command:
     argv:
+      - /usr/sbin/runuser
+      - -u
+      - ocpp-reports
+      - --
       - "{{ reports_release }}/venv/bin/python"
       - -m
       - ocpp_reports.csms_export_preflight
       - "{{ reports_local_csms_data_dir }}"
   become: true
-  become_user: ocpp-reports
   register: reports_local_export_probe
   changed_when: false
 

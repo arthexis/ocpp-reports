@@ -4,6 +4,8 @@
   connection: local
   become: false
   vars:
+    # The local installer uses the distribution-managed Python symlink.
+    ansible_python_interpreter: /usr/bin/python3
     # Control nodes ingest local CSMS by default; explicit false opts out.
     # Watchtower preserves its previous opt-in behavior.
     reports_local_ingest_setting: "{{ lookup('env', 'OCPP_REPORTS_LOCAL_INGEST_ENABLED') | trim | lower }}"
