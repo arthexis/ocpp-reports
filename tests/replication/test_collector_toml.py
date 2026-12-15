@@ -24,7 +24,6 @@ def test_collector_rejects_missing_or_invalid_tokens(tmp_path, content):
 
 
 def test_enrollment_export_returns_only_requested_source(tmp_path, monkeypatch):
-    import tomllib
     from typer.testing import CliRunner
     from ocpp_reports import collector_config
 
@@ -33,21 +32,14 @@ def test_enrollment_export_returns_only_requested_source(tmp_path, monkeypatch):
     other_token = "b" * 32
     config.write_text(f'[sources]\ngway-003 = "{token}"\ngway-006 = "{other_token}"\n')
     monkeypatch.setattr(collector_config, "DEFAULT_COLLECTOR_CONFIG", config)
-    monkeypatch.setenv("SSH_ORIGINAL_COMMAND", "enrollment-config gway-003")
-    result = CliRunner().invoke(collector_config.app, ["enrollment-config", "--allow-source", "gway-003"])
+    monkeypatch.setenv("SSH_ORIGINAL_COMMAND", "enrollment-token gway-003")
+    result = CliRunner().invoke(collector_config.app, ["enrollment-token", "--allow-source", "gway-003"])
     assert result.exit_code == 0
-    assert tomllib.loads(result.stdout) == {
-        "forwarder": {
-            "source_id": "gway-003",
-            "endpoint": "https://collector.gelectriic.com/api/replication",
-            "token": token,
-        }
-    }
-    assert other_token not in result.stdout
+    assert result.stdout == token + "\n"
 
 
-@pytest.mark.parametrize("request_command", [None, "enrollment-config gway-006",
-                                             "enrollment-config gway-003 extra"])
+@pytest.mark.parametrize("request_command", [None, "enrollment-token gway-006",
+                                             "enrollment-token gway-003 extra"])
 def test_enrollment_export_rejects_out_of_scope_requests(request_command, monkeypatch):
     from typer.testing import CliRunner
     from ocpp_reports import collector_config
@@ -61,6 +53,6 @@ def test_enrollment_export_rejects_out_of_scope_requests(request_command, monkey
         pytest.fail("Rejected requests must not read the credential store")
 
     monkeypatch.setattr(collector_config, "load_collector_config", fail_if_read)
-    result = CliRunner().invoke(collector_config.app, ["enrollment-config", "--allow-source", "gway-003"])
+    result = CliRunner().invoke(collector_config.app, ["enrollment-token", "--allow-source", "gway-003"])
     assert result.exit_code == 1
     assert result.stdout == ""

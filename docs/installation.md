@@ -88,10 +88,10 @@ If deployment rejects HTTPS prerequisites, look for the exact missing path in An
 ## Private Watchtower enrollment handoff
 
 On the Collector host, the Reports command
-`ocpp-reports collector enrollment-config --allow-source gway-003` is intended
+`ocpp-reports collector enrollment-token --allow-source gway-003` is intended
 for an approved Watchtower SSH key restricted by a forced command. The request
-must arrive as `enrollment-config gway-003`. Add a separate `--allow-source`
-for each approved node. The command returns the canonical forwarder TOML for
+must arrive as `enrollment-token gway-003`. Add a separate `--allow-source`
+for each approved node. The command returns only the replication token for
 one existing source from the same Collector configuration used for ingestion.
 
 Use the installed Reports executable's absolute path in the forced command.
