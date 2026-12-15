@@ -1,6 +1,7 @@
 """Collector TOML configuration and safe editor workflow."""
 from __future__ import annotations
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -23,6 +24,30 @@ def load_collector_config(path: Path = DEFAULT_COLLECTOR_CONFIG) -> dict[str, st
                               for k, v in credentials.items()):
         raise ValueError("Collector requires nonempty source IDs and tokens when configured")
     return credentials
+
+
+@app.command("enrollment-config")
+def enrollment_config(
+    allow_source: list[str] = typer.Option(..., "--allow-source"),
+) -> None:
+    """Return one authorized credential to the private enrollment SSH caller."""
+    request = re.fullmatch(r"enrollment-config (gway-[0-9]{3})", os.environ.get("SSH_ORIGINAL_COMMAND", ""))
+    if request is None or request[1] not in allow_source:
+        typer.echo("Collector enrollment request refused", err=True)
+        raise typer.Exit(1)
+    source = request[1]
+    try:
+        token = load_collector_config(DEFAULT_COLLECTOR_CONFIG)[source]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+            raise ValueError("Unsupported enrollment token format")
+    except (OSError, ValueError, KeyError):
+        typer.echo("Collector enrollment credential unavailable", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(
+        f'[forwarder]\nsource_id = "{source}"\n'
+        'endpoint = "https://collector.gelectriic.com/api/replication"\n'
+        f'token = "{token}"'
+    )
 
 
 @app.command("config")
