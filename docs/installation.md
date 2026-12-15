@@ -84,3 +84,22 @@ curl -I https://customer.example.com/
 For an unauthenticated GET, Collector should return **403** (Nginx allows only POST to `/api/replication`) and Dashboard should return **401** with the Basic Auth challenge. Both must pass TLS hostname validation without `curl -k`. These responses verify HTTPS routing and access control, *not* successful replication; on the satellite, verify `forward_cursors` advances and compare the Collector's acknowledged source cursor.
 
 If deployment rejects HTTPS prerequisites, look for the exact missing path in Ansible output. Required files include the fullchain and private key for both names, the diagnostic certificate, `/etc/ocpp-reports/dashboard.htpasswd`, and `/etc/ocpp-reports/collector.toml`. Do not disable TLS verification to bypass a missing certificate.
+
+## Private Watchtower enrollment handoff
+
+On the Collector host, the Reports command
+`ocpp-reports collector enrollment-token --allow-source gway-003` is intended
+for an approved Watchtower SSH key restricted by a forced command. The request
+must arrive as `enrollment-token gway-003`. Add a separate `--allow-source`
+for each approved node. The command returns only the replication token for
+one existing source from the same Collector configuration used for ingestion.
+
+Use the installed Reports executable's absolute path in the forced command.
+Disable forwarding, PTYs and user initialization for this key with the
+OpenSSH `restrict` authorized-key option. Run the command under an identity
+that can read the protected Collector configuration. If a restricted sudo
+rule is needed, permit only the exact command and arguments and preserve only
+`SSH_ORIGINAL_COMMAND` for that rule. Keep the Collector file permissions
+private and keep the command's stdout out of logs. On Watchtower, configure
+the root-owned `gway-collector-enrollment` SSH alias with the Collector's
+reachable address, pinned host key and approved identity.

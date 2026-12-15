@@ -21,3 +21,38 @@ def test_collector_rejects_missing_or_invalid_tokens(tmp_path, content):
     path.write_text(content)
     with pytest.raises(ValueError):
         load_collector_config(path)
+
+
+def test_enrollment_export_returns_only_requested_source(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+    from ocpp_reports import collector_config
+
+    config = tmp_path / "collector.toml"
+    token = "a" * 32
+    other_token = "b" * 32
+    config.write_text(f'[sources]\ngway-003 = "{token}"\ngway-006 = "{other_token}"\n')
+    monkeypatch.setattr(collector_config, "DEFAULT_COLLECTOR_CONFIG", config)
+    monkeypatch.setenv("SSH_ORIGINAL_COMMAND", "enrollment-token gway-003")
+    result = CliRunner().invoke(collector_config.app, ["enrollment-token", "--allow-source", "gway-003"])
+    assert result.exit_code == 0
+    assert result.stdout == token + "\n"
+
+
+@pytest.mark.parametrize("request_command", [None, "enrollment-token gway-006",
+                                             "enrollment-token gway-003 extra"])
+def test_enrollment_export_rejects_out_of_scope_requests(request_command, monkeypatch):
+    from typer.testing import CliRunner
+    from ocpp_reports import collector_config
+
+    if request_command is None:
+        monkeypatch.delenv("SSH_ORIGINAL_COMMAND", raising=False)
+    else:
+        monkeypatch.setenv("SSH_ORIGINAL_COMMAND", request_command)
+
+    def fail_if_read(path):
+        pytest.fail("Rejected requests must not read the credential store")
+
+    monkeypatch.setattr(collector_config, "load_collector_config", fail_if_read)
+    result = CliRunner().invoke(collector_config.app, ["enrollment-token", "--allow-source", "gway-003"])
+    assert result.exit_code == 1
+    assert result.stdout == ""
