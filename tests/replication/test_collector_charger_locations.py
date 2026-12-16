@@ -440,3 +440,30 @@ def test_source_default_refuses_ambiguous_cli_and_missing_warehouse(tmp_path):
     accept_batch(db, batch("node-b", "charger-1"))
     assert runner.invoke(app, [*base, "--source", "node-b", "--charger", "charger-1"]).exit_code == 2
     assert runner.invoke(app, base).exit_code == 2
+
+
+def test_source_defaults_survive_collector_maintenance(tmp_path):
+    from ocpp_reports.charger_locations import list_inventory, manage_default
+    db = tmp_path / "collector.sqlite3"
+    accept_batch(db, batch("node-a", "charger-1"))
+    accept_batch(db, batch("node-b", "charger-1"))
+    manage_default(db, "set", source="node-a", location="Site A")
+    manage_default(db, "set", source="node-b", location="Site B")
+    manage_default(db, "set", source="future", location="Future Site")
+    assert maintain(db, "node-a", "status")["cursor"] == 1
+    assert maintain(db, "future", "status")["cursor"] is None
+    before = [r for r in list_inventory(db) if r.get("default")]
+    maintain(db, "node-a", "hold")
+    backup = tmp_path / "backup.sqlite3"
+    result = maintain(db, "node-a", "reset", backup)
+    assert result["backup_verified"] and result["other_sources_unchanged"]
+    assert [r for r in list_inventory(db) if r.get("default")] == before
+    assert [r for r in list_inventory(backup) if r.get("default")] == before
+    assert maintain(db, "node-a", "status")["cursor"] is None
+    assert maintain(db, "node-b", "status")["cursor"] == 1
+    assert not maintain(db, "node-a", "release")["held"]
+    with sqlite3.connect(db) as conn:
+        conn.execute("ALTER TABLE collector_source_locations ADD COLUMN unexpected TEXT")
+    import pytest
+    with pytest.raises(ValueError, match="Unrecognized collector columns"):
+        maintain(db, "node-a", "status")

@@ -17,6 +17,7 @@ from pathlib import Path
 import sqlite3
 
 from .warehouse.collector_schema import ensure_collector_schema
+from .charger_locations import DEFAULTS as SOURCE_LOCATION_TABLE
 
 DATA_TABLES = ("collector_changes", "collector_latest", "collector_cursors")
 OPTIONAL_HISTORY_TABLES = ("collector_meter_samples", "collector_meter_enrichments", "collector_configuration_snapshots", "collector_configuration_enrichments")
@@ -79,7 +80,7 @@ def _check_schema(db: sqlite3.Connection, *, legacy_status: bool = False) -> Non
               if not r[0].startswith("sqlite_")}
     required = set(DATA_TABLES) | (set() if legacy_status else {HOLD_TABLE})
     allowed = {*DATA_TABLES, *OPTIONAL_HISTORY_TABLES, HOLD_TABLE,
-               RECEIPT_TABLE, LOCATION_TABLE, CUSTOMER_TABLE, SITE_TABLE,
+               RECEIPT_TABLE, LOCATION_TABLE, SOURCE_LOCATION_TABLE, CUSTOMER_TABLE, SITE_TABLE,
                SITE_ASSIGNMENT_TABLE, *LOCAL_COLUMNS}
     if not required.issubset(tables) or tables - allowed:
         raise ValueError("Unrecognized collector tables; reset requires schema review")
@@ -111,6 +112,7 @@ def _check_schema(db: sqlite3.Connection, *, legacy_status: bool = False) -> Non
         HOLD_TABLE: ["source_id", "held_at"],
         **({RECEIPT_TABLE: ["source_id", "received_at", "sequence"]} if RECEIPT_TABLE in tables else {}),
         **({LOCATION_TABLE: ["source_id", "charger_id", "location"]} if LOCATION_TABLE in tables else {}),
+        **({SOURCE_LOCATION_TABLE: ["source_id", "location"]} if SOURCE_LOCATION_TABLE in tables else {}),
         **({CUSTOMER_TABLE: ["customer_id", "customer_name"]} if CUSTOMER_TABLE in tables else {}),
         **({SITE_TABLE: ["site_id", "customer_id", "location_name", "address",
                          "branch_phone", "contact_name", "contact_phone", "timezone",
@@ -139,7 +141,7 @@ def _digest(db: sqlite3.Connection, source: str | None = None) -> str:
         order = ",".join(str(i) for i in range(1, count + 1))
         query = f'SELECT * FROM "{table}"'
         params = ()
-        if source is not None and table not in {"sqlite_sequence", CUSTOMER_TABLE, SITE_TABLE}:
+        if source is not None and table not in {"sqlite_sequence", CUSTOMER_TABLE, SITE_TABLE, SOURCE_LOCATION_TABLE}:
             query += " WHERE source_id<>?"
             params = (source,)
         for row in db.execute(query + " ORDER BY " + order, params):
