@@ -79,12 +79,8 @@ def _query(db: sqlite3.Connection, *, source_id: str | None, charger_id: str | N
     if not pieces:
         return "", []
     joined = " UNION ALL ".join(pieces)
-    loc_join = (
-        " LEFT JOIN collector_charger_locations l ON l.source_id=e.source_id "
-        "AND l.charger_id=json_extract(e.payload,'$.charger_id')"
-        if "collector_charger_locations" in tables else ""
-    )
-    loc = "COALESCE(l.location,e.source_id)" if loc_join else "e.source_id"
+    from ..charger_locations import location_sql
+    loc_join, loc = location_sql(tables, "e.source_id", "json_extract(e.payload,'$.charger_id')")
     filters, filter_args = [], []
     term, status, location = term.casefold().strip(), status.casefold().strip(), location.casefold().strip()
     if charger_id:
@@ -423,14 +419,8 @@ def _sql_max(previous, value):
 def _scoped_location(db: sqlite3.Connection, source_id: str, charger_id: str) -> str:
     tables = {row[0] for row in db.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")}
-    if "collector_charger_locations" in tables:
-        row = db.execute(
-            "SELECT location FROM collector_charger_locations "
-            "WHERE source_id=? AND charger_id=? LIMIT 1",
-            (source_id, charger_id)).fetchone()
-        if row and row[0] is not None:
-            return row[0]
-    return source_id
+    from ..charger_locations import resolved_location
+    return resolved_location(db, tables, source_id, charger_id)
 
 
 def _scoped_groups_page(database, *, source_id: str, charger_id: str,

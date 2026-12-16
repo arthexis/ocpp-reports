@@ -12,6 +12,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from ..dashboard_charger_scope import ChargerScope, scope_predicate
+from ..charger_locations import location_sql
 
 
 def _local_day(value: object, zone: ZoneInfo) -> str | None:
@@ -34,6 +35,13 @@ def _card_locations(db, tables, identities):
         batch = identities[offset:offset + 200]
         predicate = " OR ".join("(a.source_id=? AND a.charger_id=?)" for _ in batch)
         values = [value for identity in batch for value in identity]
+        if "collector_source_locations" in tables:
+            sources = sorted({source for source, _ in batch})
+            defaults = dict(db.execute(
+                "SELECT source_id,location FROM collector_source_locations WHERE source_id IN ("
+                + ",".join("?" for _ in sources) + ")", sources))
+            locations.update({identity: defaults[identity[0]] for identity in batch
+                              if identity[0] in defaults})
         if "collector_charger_locations" in tables:
             locations.update({
                 (r[0], r[1]): r[2] for r in db.execute(
@@ -133,12 +141,7 @@ def transaction_page(
         return {"cards": [], "card_points": [], "transactions": [], "counts": {"all": 0, "success": 0, "failed": 0, "active": 0},
                 "page": 1, "pages": 1, "total": 0}
 
-    location_join = (
-        "LEFT JOIN collector_charger_locations loc ON loc.source_id=x.source_id"
-        " AND loc.charger_id=x.charger_id"
-        if "collector_charger_locations" in tables else ""
-    )
-    location_expression = "COALESCE(loc.location,x.source_id)" if location_join else "x.source_id"
+    location_join, location_expression = location_sql(tables, "x.source_id", "x.charger_id")
     # Keep the established casefold substring and date-overlap semantics.
     filters, filter_args = [], []
     term = term.casefold().strip()
