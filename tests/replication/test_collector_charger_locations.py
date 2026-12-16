@@ -416,7 +416,7 @@ def test_source_default_precedes_first_observation_and_preserves_exact_labels(tm
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT * FROM collector_cursors").fetchall() == before
     accept_batch(db, batch("gway-003", "charger-1"))
-    second = batch("gway-003", "charger-2", 2).model_dump()
+    second = batch("gway-003", "charger-2", 2).model_dump(by_alias=True)
     second["after"] = 1
     accept_batch(db, Batch.model_validate(second))
     assert {c["location"] for c in snapshot(db, allowed_source_ids=("gway-003",))["connectors"]} == {"Audi San Pedro"}
