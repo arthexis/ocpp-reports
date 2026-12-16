@@ -102,7 +102,7 @@ def _location_output(rows: list[dict]) -> str:
         return "No matching sources or chargers."
     columns = (
         ("Source", [r["source_id"] for r in rows]),
-        ("Charger", [r["charger_id"] or "(not observed)" for r in rows]),
+        ("Charger", [r["charger_id"] or ("(source default)" if r.get("default") else "(not observed)") for r in rows]),
         ("Name", [r["location"] or "(unassigned)" for r in rows]),
     )
     widths = [max(len(header), *(len(str(value)) for value in values))
@@ -164,14 +164,20 @@ def locations_set(
     source: str | None = typer.Option(None, "--source", help="Infer if charger is unambiguous"),
     charger: str | None = typer.Option(None, "--charger", help="Infer if source has one charger"),
     name: str = typer.Option(..., "--name", help="Human-readable location name"),
+    source_default: bool = typer.Option(False, "--default", help="Explicit source-wide default; no charger evidence required"),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    from .charger_locations import collector_database, manage
+    from .charger_locations import collector_database, manage, manage_default
     try:
-        result = manage(collector_database(database), "set", source=source,
-                        charger=charger, location=name)
+        if source_default:
+            if source is None or charger is not None:
+                raise ValueError("--default requires --source and forbids --charger")
+            result = manage_default(collector_database(database), "set", source=source, location=name)
+        else:
+            result = manage(collector_database(database), "set", source=source,
+                            charger=charger, location=name)
         typer.echo(json.dumps(result, ensure_ascii=False) if json_output else
-                   f"Named {result['source_id']} / {result['charger_id']}: {result['location']}")
+                   f"Named {result['source_id']} / {result['charger_id'] or '(source default)'}: {result['location']}")
     except ValueError as exc:
         typer.echo(f"Location assignment refused: {exc}", err=True)
         raise typer.Exit(2)
@@ -184,13 +190,19 @@ def locations_remove(
     database: Path | None = typer.Option(None, "--database", help="Override installed collector warehouse"),
     source: str | None = typer.Option(None, "--source", help="Infer if charger is unambiguous"),
     charger: str | None = typer.Option(None, "--charger", help="Infer if source has one charger"),
+    source_default: bool = typer.Option(False, "--default", help="Remove only the source-wide default"),
     json_output: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
-    from .charger_locations import collector_database, manage
+    from .charger_locations import collector_database, manage, manage_default
     try:
-        result = manage(collector_database(database), "remove", source=source, charger=charger)
+        if source_default:
+            if source is None or charger is not None:
+                raise ValueError("--default requires --source and forbids --charger")
+            result = manage_default(collector_database(database), "remove", source=source)
+        else:
+            result = manage(collector_database(database), "remove", source=source, charger=charger)
         typer.echo(json.dumps(result, ensure_ascii=False) if json_output else
-                   f"Cleared name for {result['source_id']} / {result['charger_id']} "
+                   f"Cleared name for {result['source_id']} / {result['charger_id'] or '(source default)'} "
                    "(dashboard falls back to source ID).")
     except ValueError as exc:
         typer.echo(f"Location removal refused: {exc}", err=True)

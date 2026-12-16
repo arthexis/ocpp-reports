@@ -395,3 +395,48 @@ def test_inventory_deduplicates_connectors_and_persists_saved_orphans(tmp_path):
     assert list_inventory(db, assigned=True) == [
         {"source_id": "other", "charger_id": "orphan", "location": "Saved", "assigned": True}
     ]
+
+
+def test_source_default_precedes_first_observation_and_preserves_exact_labels(tmp_path):
+    from ocpp_reports.charger_locations import list_inventory, manage_default
+    db = tmp_path / "collector.sqlite3"
+    accept_batch(db, batch("node-b", "charger-1"))
+    manage(db, "set", source="node-b", charger="charger-1", location="Historical")
+    with sqlite3.connect(db) as conn:
+        before = conn.execute("SELECT * FROM collector_cursors").fetchall()
+    runner = CliRunner()
+    args = ["--database", str(db), "--source", "gway-003", "--json"]
+    result = runner.invoke(app, ["locations", "set", *args, "--default", "--name", "Audi San Pedro"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["default"] is True
+    assert list_inventory(db, source="gway-003") == [
+        {"source_id": "gway-003", "charger_id": None, "location": "Audi San Pedro",
+         "assigned": True, "default": True}]
+    assert snapshot(db, allowed_source_ids=("gway-003",))["connectors"] == []
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT * FROM collector_cursors").fetchall() == before
+    accept_batch(db, batch("gway-003", "charger-1"))
+    second = batch("gway-003", "charger-2", 2).model_dump()
+    second["after"] = 1
+    accept_batch(db, Batch.model_validate(second))
+    assert {c["location"] for c in snapshot(db, allowed_source_ids=("gway-003",))["connectors"]} == {"Audi San Pedro"}
+    manage(db, "set", source="gway-003", charger="charger-1", location="Override")
+    view = snapshot(db, allowed_source_ids=("gway-003",))
+    assert {c["charger_id"]: c["location"] for c in view["connectors"]} == {
+        "charger-1": "Override", "charger-2": "Audi San Pedro"}
+    assert snapshot(db, allowed_source_ids=("node-b",))["connectors"][0]["location"] == "Historical"
+    assert runner.invoke(app, ["locations", "remove", *args, "--default"]).exit_code == 0
+    assert {c["charger_id"]: c["location"] for c in snapshot(db, allowed_source_ids=("gway-003",))["connectors"]} == {
+        "charger-1": "Override", "charger-2": "gway-003"}
+    assert manage_default(db, "remove", source="gway-003")["default"] is True
+
+
+def test_source_default_refuses_ambiguous_cli_and_missing_warehouse(tmp_path):
+    runner = CliRunner()
+    db = tmp_path / "missing.sqlite"
+    base = ["locations", "set", "--database", str(db), "--default", "--name", "Site"]
+    assert runner.invoke(app, [*base, "--source", "node-a"]).exit_code == 2
+    assert not db.exists()
+    accept_batch(db, batch("node-b", "charger-1"))
+    assert runner.invoke(app, [*base, "--source", "node-b", "--charger", "charger-1"]).exit_code == 2
+    assert runner.invoke(app, base).exit_code == 2

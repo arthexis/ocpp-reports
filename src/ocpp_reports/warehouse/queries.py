@@ -271,6 +271,10 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
         # Collector metadata enrichment after source-scoped queries. Never use
         # location to authorize sources or to alter replicated evidence.
         locations = {}
+        defaults = {}
+        if "collector_source_locations" in tables:
+            scope, arguments = source_clause()
+            defaults = dict(db.execute("SELECT source_id,location FROM collector_source_locations" + scope, arguments))
         if "collector_charger_locations" in tables:
             scope, arguments = source_clause()
             for row in db.execute(
@@ -317,7 +321,7 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
             for row in rows:
                 source = row.get("source_id")
                 charger = row.get("charger_id")
-                row["location"] = locations.get((source, charger), source)
+                row["location"] = locations.get((source, charger), defaults.get(source, source))
     # Only a recent, timestamped observation can be shown as live measured
     # power. Old meter readings are retained in raw evidence, not current UI.
     reference = datetime.now(timezone.utc)

@@ -55,15 +55,8 @@ def transaction_detail(database: str | Path, *, source_id: str, charger_id: str,
                 or result.get("id") != transaction_id):
             return None
         result["source_id"] = source_id
-        result["location"] = source_id
-        if "collector_charger_locations" in tables:
-            row = db.execute(
-                "SELECT location FROM collector_charger_locations"
-                " WHERE source_id=? AND charger_id=?",
-                (source_id, charger_id),
-            ).fetchone()
-            if row:
-                result["location"] = row[0]
+        from ..charger_locations import resolved_location
+        result["location"] = resolved_location(db, tables, source_id, charger_id)
         result.update(live_power_for_transaction(db, tables, result))
 
     result["live_energy_stale"] = True

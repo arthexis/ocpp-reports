@@ -10,6 +10,7 @@ import sqlite3
 from pathlib import Path
 
 TABLE = "collector_charger_locations"
+DEFAULTS = "collector_source_locations"
 # Matches the installed collector and customer-dashboard systemd unit templates.
 DEFAULT_COLLECTOR_DATABASE = Path("/var/lib/ocpp-reports/warehouse.sqlite")
 
@@ -128,20 +129,29 @@ def list_inventory(database: Path, *, source: str | None = None,
                 f"SELECT source_id,charger_id,location FROM {TABLE}"
             )}
             identity_pairs.update(labels)
+        defaults = dict(db.execute(f"SELECT source_id,location FROM {DEFAULTS}")) if DEFAULTS in tables else {}
         sources.update(s for s, _ in identity_pairs)
+        sources.update(defaults)
 
         rows: list[dict] = []
         for s, c in sorted(identity_pairs):
             if source is not None and s != source:
                 continue
-            name = labels.get((s, c))
+            name = labels.get((s, c), defaults.get(s))
             if assigned is not None and (name is not None) != assigned:
                 continue
-            rows.append({"source_id": s, "charger_id": c, "location": name,
-                         "assigned": name is not None})
+            row = {"source_id": s, "charger_id": c, "location": name,
+                   "assigned": name is not None}
+            if (s, c) not in labels and s in defaults:
+                row["inherited"] = True
+            rows.append(row)
+        if assigned is not False:
+            rows.extend({"source_id": s, "charger_id": None, "location": name,
+                         "assigned": True, "default": True}
+                        for s, name in defaults.items() if source is None or s == source)
         known = {s for s, _ in identity_pairs}
         if assigned is not True:
-            for s in sorted(sources - known):
+            for s in sorted(sources - known - defaults.keys()):
                 if source is None or s == source:
                     rows.append({"source_id": s, "charger_id": None,
                                  "location": None, "assigned": False})
@@ -207,3 +217,61 @@ def manage(database: Path, action: str, *, source: str | None = None,
         db.commit()
     return {"source_id": source, "charger_id": charger,
             "location": location if action == "set" else source, "action": action}
+
+
+def manage_default(database: Path, action: str, *, source: str,
+                   location: str | None = None) -> dict:
+    """Explicit operator metadata; does not admit sources or create evidence."""
+    source = validate(source, "source")
+    if action not in {"set", "remove"}:
+        raise ValueError("Unsupported default operation")
+    if action == "set":
+        location = validate(location, "location")
+    elif location is not None:
+        raise ValueError("remove does not accept location")
+    path = Path(database).resolve()
+    if not path.is_file():
+        raise FileNotFoundError("Existing collector warehouse required")
+    with sqlite3.connect(path.as_uri() + "?mode=rw", uri=True) as db:
+        db.execute("BEGIN IMMEDIATE")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"collector_cursors", "collector_latest"}.issubset(tables):
+            raise ValueError("Source defaults require an existing collector warehouse")
+        if action == "set":
+            db.execute(f"""CREATE TABLE IF NOT EXISTS {DEFAULTS} (
+                source_id TEXT PRIMARY KEY NOT NULL, location TEXT NOT NULL
+            )""")
+            db.execute(f"""INSERT INTO {DEFAULTS} (source_id,location) VALUES (?,?)
+                ON CONFLICT(source_id) DO UPDATE SET location=excluded.location""",
+                (source, location))
+        elif DEFAULTS in tables:
+            db.execute(f"DELETE FROM {DEFAULTS} WHERE source_id=?", (source,))
+        db.commit()
+    return {"source_id": source, "charger_id": None, "location": location,
+            "action": action, "default": True}
+
+
+def location_sql(tables: set[str], source: str, charger: str) -> tuple[str, str]:
+    """Trusted internal SQL expressions; exact shared site and charger override first."""
+    joins, labels = [], []
+    if {"report_sites", "report_site_assignments"}.issubset(tables):
+        joins.extend([f" LEFT JOIN report_site_assignments la_site ON la_site.source_id={source}"
+                      f" AND la_site.charger_id={charger}",
+                      " LEFT JOIN report_sites la_name ON la_name.site_id=la_site.site_id"])
+        labels.append("NULLIF(TRIM(la_name.location_name),'')")
+    if TABLE in tables:
+        joins.append(f" LEFT JOIN {TABLE} la_exact ON la_exact.source_id={source}"
+                     f" AND la_exact.charger_id={charger}")
+        labels.append("la_exact.location")
+    if DEFAULTS in tables:
+        joins.append(f" LEFT JOIN {DEFAULTS} la_default ON la_default.source_id={source}")
+        labels.append("la_default.location")
+    labels.append(source)
+    return "".join(joins), "COALESCE(" + ",".join(labels) + ")" if len(labels) > 1 else source
+
+
+def resolved_location(db: sqlite3.Connection, tables: set[str], source: str, charger: str) -> str:
+    joins, expression = location_sql(tables, "identity.source_id", "identity.charger_id")
+    return db.execute("SELECT " + expression +
+                      " FROM (SELECT ? AS source_id, ? AS charger_id) identity" + joins,
+                      (source, charger)).fetchone()[0]

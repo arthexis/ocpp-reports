@@ -93,14 +93,8 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
         if not found:
             return None
 
-        location = source_id
-        if "collector_charger_locations" in tables:
-            row = db.execute(
-                "SELECT location FROM collector_charger_locations"
-                " WHERE source_id=? AND charger_id=?",
-                (source_id, charger_id)).fetchone()
-            if row and row[0]:
-                location = row[0]
+        from ..charger_locations import resolved_location
+        location = resolved_location(db, tables, source_id, charger_id)
     transactions = [by_id[key] for key in sorted(by_id)
                     if transaction_id is not None or not _legacy_placeholder(by_id[key])]
     # Stable ID tie break; keep undated ends below dated ends but order
