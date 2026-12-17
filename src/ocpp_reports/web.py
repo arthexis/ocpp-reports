@@ -322,6 +322,46 @@ def _operational_status_counts(connectors: list[dict]) -> dict[str, dict[str, in
     return counts
 
 
+def _current_charger_connectors(data: dict, now: datetime,
+                                source_freshness: dict[str, str] | None = None) -> list[dict]:
+    """Select a whole live station from the newest online authorized source.
+
+    Keep historical evidence and explicit source-scoped views intact. Do not
+    infer an online source from a stale pipeline, missing connection flag,
+    or old charger activity. If no source is demonstrably online, retain the
+    existing source-specific rows instead of inventing a current owner.
+    """
+    if source_freshness is None:
+        source_freshness = {source["source_id"]: _source_freshness(source, now)
+                            for source in data["sources"]}
+    candidates = {}
+    for row in data["connectors"]:
+        source, charger = row.get("source_id"), row.get("charger_id")
+        if not source or not charger or source_freshness.get(source) != "fresh":
+            continue
+        if _connection_flag(row.get("connected")) is not True:
+            continue
+        activity = row.get("last_activity_at")
+        if activity is not None:
+            if _charger_activity_freshness(activity, now) != "fresh":
+                continue
+            evidence = activity
+        else:
+            evidence = row.get("observed_at")
+            if _freshness(evidence, now) != "fresh":
+                continue
+        stamp = datetime.fromisoformat(evidence.replace("Z", "+00:00"))
+        ranked = candidates.setdefault(charger, {})
+        if source not in ranked or stamp > ranked[source]:
+            ranked[source] = stamp
+    # Use one station-wide winner; ties have a stable source-ID tiebreaker.
+    winners = {charger: max(ranked, key=lambda source: (ranked[source], source))
+               for charger, ranked in candidates.items()}
+    return [row for row in data["connectors"]
+            if row.get("charger_id") not in winners
+            or row.get("source_id") == winners[row["charger_id"]]]
+
+
 def project_dashboard_connectors(data: dict, *, now: datetime, connector_view: str = "combined",
                                  source_freshness: dict[str, str] | None = None) -> dict:
     """Shared read-only connector projection for HTML and versioned JSON clients."""
@@ -330,6 +370,7 @@ def project_dashboard_connectors(data: dict, *, now: datetime, connector_view: s
     if source_freshness is None:
         source_freshness = {source["source_id"]: _source_freshness(source, now)
                             for source in data["sources"]}
+    data = {**data, "connectors": _current_charger_connectors(data, now, source_freshness)}
     for connector in data["connectors"]:
         connector.setdefault("active_transaction_id", None)
         # StatusNotification is change-driven: age of the last status change
@@ -714,6 +755,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                     for key in ("last_ingested_at", "last_replication_received_at")]
             source_ages[source["source_id"]] = min(
                 (age for age in ages if age is not None), default=None)
+        # Resolve current ownership before presentation filters can hide the live source.
+        data = {**data, "connectors": _current_charger_connectors(data, now, source_freshness)}
         paginated = data.get("transaction_pagination")
         # Keep connector/event filters in the established presentation path.
         rows = data["transactions"] if paginated is not None else None
