@@ -32,7 +32,8 @@ class TransactionsResponse(ItemsResponse):
     counts: dict[str, int]
 
 from fastapi.responses import JSONResponse
-from .web import project_dashboard_connectors, _operational_status_counts, _source_freshness, _filter_dashboard
+from .web import (project_dashboard_connectors, _operational_status_counts, _source_freshness,
+                  _filter_dashboard, _current_charger_connectors)
 
 
 def register_api_v1(app, read, *, timezones: tuple[str, ...] = ("UTC",)):
@@ -52,7 +53,8 @@ def register_api_v1(app, read, *, timezones: tuple[str, ...] = ("UTC",)):
     def summary(request: Request, source_id: str | None = None,
                 charger_id: str | None = None):
         data = visible(request, source_id, charger_id, 500, source_evidence=True)
-        return {"status_counts": _operational_status_counts(data["connectors"])}
+        return {"status_counts": _operational_status_counts(
+            _current_charger_connectors(data, datetime.now(timezone.utc)))}
 
     @app.get("/api/v1/connectors", tags=["Dashboard API v1"], response_model=ItemsResponse, dependencies=[Depends(documented_auth)])
     def connectors(request: Request, source_id: str | None = None,
@@ -66,6 +68,8 @@ def register_api_v1(app, read, *, timezones: tuple[str, ...] = ("UTC",)):
         try:
             source_freshness = {source["source_id"]: _source_freshness(source, datetime.now(timezone.utc))
                                 for source in data["sources"]}
+            data = {**data, "connectors": _current_charger_connectors(
+                data, datetime.now(timezone.utc), source_freshness)}
             data = _filter_dashboard(data, term=filter, status=status, location=location,
                                      date_from=date_from, date_to=date_to, zone=zone)
             projected = project_dashboard_connectors(data, now=datetime.now(timezone.utc),
@@ -116,7 +120,8 @@ def register_api_v1(app, read, *, timezones: tuple[str, ...] = ("UTC",)):
 
     @app.get("/api/v1/stations", tags=["Dashboard API v1"], response_model=ItemsResponse, dependencies=[Depends(documented_auth)])
     def stations(request: Request, source_id: str | None = None):
-        rows = visible(request, source_id, None, 500)["connectors"]
+        data = visible(request, source_id, None, 500, source_evidence=True)
+        rows = _current_charger_connectors(data, datetime.now(timezone.utc))
         groups = {}
         for row in rows:
             key = (row.get("source_id"), row.get("charger_id"))
