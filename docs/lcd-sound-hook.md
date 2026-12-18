@@ -43,6 +43,20 @@
   refreshes, rotation, time increments or SoC updates. No retry after an
   uncertain physical delivery.
 
+### Optional start and finish sounds
+
+With `lcd-hook --charge-sounds`, a Charging transition plays the three-note
+OCPP signature once, then three ascending two-note calls. Complete plays the
+same signature once, then three descending calls. Each is sent as one bounded
+`gway-piano-v1` sequence. Prepare, fault, unavailable, and emergency sounds
+are unchanged. The first snapshot and refreshes are silent as before.
+
+This option is off by default. Before adopting it, verify that the installed
+sender and receiver both support sequences and that the existing ABB principal
+is authorized for `sound.sequence` to gway-001. An existing `sound.play` grant
+alone is not sufficient. This change does not update the service or the
+principal's grant. Revert by removing the option; do not replay old events.
+
 ## Deployment / rollback (ABB)
 
 1. Merge and deploy GWay Remote `lcd.reports` receiver to Watchtower and
