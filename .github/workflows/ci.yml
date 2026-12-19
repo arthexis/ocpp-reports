@@ -3,6 +3,12 @@ name: CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      include_python_313:
+        description: Include exploratory Python 3.13 coverage
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   test:
@@ -12,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.13"]
+        python: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_python_313 && '["3.11", "3.12", "3.13"]' || '["3.11", "3.12"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
