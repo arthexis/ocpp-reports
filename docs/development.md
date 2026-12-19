@@ -20,3 +20,10 @@ roles only start after it passes. Isolated deployment failures automatically
 print the generated dashboard unit, service state, and recent journal.
 The full cross-repository contract test in CI additionally installs the
 `ocpp-csms` producer at the revision pinned in CI; operators can do the same locally if needed.
+
+## Python runtime coverage
+
+Required PR CI runs the package, CLI, and producer-contract tests on Python
+3.11 and 3.12, representing the current appliance and collector runtimes.
+Manual CI dispatch uses the same matrix. The supported package Python range
+is unchanged.
