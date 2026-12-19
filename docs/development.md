@@ -25,6 +25,5 @@ The full cross-repository contract test in CI additionally installs the
 
 Required PR CI runs the package, CLI, and producer-contract tests on Python
 3.11 and 3.12, representing the current appliance and collector runtimes.
-Python 3.13 remains available for exploratory compatibility testing via manual
-CI dispatch with `include_python_313` enabled. It is not part of the required
-PR matrix. The supported package Python range is unchanged.
+Manual CI dispatch uses the same matrix. The supported package Python range
+is unchanged.
