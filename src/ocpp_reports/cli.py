@@ -135,6 +135,27 @@ def _location_sqlite_error(operation: str, exc: Exception) -> None:
     raise typer.Exit(2)
 
 
+@app.command("lineage")
+def lineage(
+    database: Path | None = typer.Option(None, "--database"),
+    charger: str | None = typer.Option(None, "--charger"),
+    current: str | None = typer.Option(None, "--current"),
+    archived: list[str] = typer.Option([], "--historical"),
+    remove: bool = typer.Option(False, "--remove"),
+    apply: bool = typer.Option(False, "--apply"),
+) -> None:
+    """List or preview charger handovers. Only --apply changes presentation metadata."""
+    from .charger_locations import collector_database
+    from .charger_lineage import manage
+    try:
+        result = manage(collector_database(database), charger, current, archived,
+                        remove=remove, apply=apply)
+        typer.echo(json.dumps(result, sort_keys=True))
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        typer.echo(f"Charger handover refused: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
 @locations_app.command("list")
 def locations_list(
     database: Path | None = typer.Option(None, "--database", help="Override installed collector warehouse"),

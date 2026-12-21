@@ -69,6 +69,7 @@ def transaction_page(
     view: str, page: int, page_size: int = 20, connector_id: int | None = None,
     card_summary: bool = False, rfid: str | None = None, card_history: bool = False,
     others: bool = False, allowed_chargers: ChargerScope = None,
+    history_sources: tuple[str, ...] = (), excluded=(),
 ) -> dict:
     if view not in ("success", "failed", "all", "active"):
         raise ValueError("Invalid transaction view")
@@ -94,7 +95,12 @@ def transaction_page(
     if allowed_source_ids is not None:
         source_predicates.append("t.source_id IN (" + ",".join("?" * len(allowed_source_ids)) + ")")
         source_args.extend(allowed_source_ids)
-    if source_id:
+    if history_sources:
+        if not charger_id or not source_id or history_sources[0] != source_id:
+            raise ValueError("Charger history requires a matching current pair")
+        source_predicates.append("t.source_id IN (" + ",".join("?" * len(history_sources)) + ")")
+        source_args.extend(history_sources)
+    elif source_id:
         source_predicates.append("t.source_id=?")
         source_args.append(source_id)
     if charger_id:
@@ -144,6 +150,9 @@ def transaction_page(
     location_join, location_expression = location_sql(tables, "x.source_id", "x.charger_id")
     # Keep the established casefold substring and date-overlap semantics.
     filters, filter_args = [], []
+    if excluded:
+        db.create_function("dashboard_duplicate", 3, lambda s, c, tx: (s, c, tx) in excluded)
+        filters.append("NOT dashboard_duplicate(x.source_id,x.charger_id,x.tx_id)")
     term = term.casefold().strip()
     status = status.casefold().strip()
     location = location.casefold().strip()

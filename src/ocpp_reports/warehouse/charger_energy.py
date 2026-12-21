@@ -25,7 +25,7 @@ def _when(value):
 def charger_energy_30_days(database: str | Path, *, source_id: str,
                            charger_id: str, allowed_source_ids=None,
                            zone: str = "UTC", now: datetime | None = None,
-                           physical_connector_ids=None) -> dict:
+                           physical_connector_ids=None, linked=None) -> dict:
     if not source_id or not charger_id:
         raise ValueError("Exact source and charger required")
     if allowed_source_ids is not None and source_id not in allowed_source_ids:
@@ -43,9 +43,12 @@ def charger_energy_30_days(database: str | Path, *, source_id: str,
         number for number in (physical_connector_ids or ())
         if type(number) is int and number > 0
     }
+    members = linked.links.get((source_id, charger_id), (source_id,)) if linked else (source_id,)
     seen: set[int] = set()
 
     def include(tx_id, value):
+        if linked and (member, charger_id, tx_id) in linked.excluded:
+            return
         if type(tx_id) is not int or tx_id in seen:
             return
         seen.add(tx_id)  # local identity wins even if corrupt
@@ -73,26 +76,30 @@ def charger_energy_30_days(database: str | Path, *, source_id: str,
     with sqlite3.connect(f"file:{Path(database).resolve()}?mode=ro", uri=True) as db:
         db.execute("PRAGMA query_only=ON")
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        if "current_transactions" in tables:
-            for tx_id, payload in db.execute(
-                    "SELECT transaction_id,payload FROM current_transactions "
-                    "WHERE source_id=? AND charger_id=?", (source_id, charger_id)):
-                try:
-                    include(tx_id, json.loads(payload))
-                except (TypeError, ValueError):
-                    seen.add(tx_id)
-        if "collector_latest" in tables:
-            for (payload,) in db.execute(
-                    "SELECT payload FROM collector_latest WHERE source_id=? "
-                    "AND kind='transaction' "
-                    "AND json_extract(payload,'$.charger_id')=?",
-                    (source_id, charger_id)):
-                try:
-                    value = json.loads(payload)
-                    if isinstance(value, dict):
-                        include(value.get("id"), value)
-                except (TypeError, ValueError):
-                    continue
+        for member in members:
+            if allowed_source_ids is not None and member not in allowed_source_ids:
+                raise ValueError("Source not authorized")
+            seen.clear()
+            if "current_transactions" in tables:
+                for tx_id, payload in db.execute(
+                        "SELECT transaction_id,payload FROM current_transactions "
+                        "WHERE source_id=? AND charger_id=?", (member, charger_id)):
+                    try:
+                        include(tx_id, json.loads(payload))
+                    except (TypeError, ValueError):
+                        seen.add(tx_id)
+            if "collector_latest" in tables:
+                for (payload,) in db.execute(
+                        "SELECT payload FROM collector_latest WHERE source_id=? "
+                        "AND kind='transaction' "
+                        "AND json_extract(payload,'$.charger_id')=?",
+                        (member, charger_id)):
+                    try:
+                        value = json.loads(payload)
+                        if isinstance(value, dict):
+                            include(value.get("id"), value)
+                    except (TypeError, ValueError):
+                        continue
     largest = max(item[0] for item in daily.values())
     last_seven = list(daily.values())[-7:]
     last_seven_peak = max(item[0] for item in last_seven)

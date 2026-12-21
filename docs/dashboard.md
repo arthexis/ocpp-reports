@@ -142,7 +142,7 @@ The charger view exposes events for the exact source and charger, 10 groups per 
 
 ## Descargar CSV por cargador y elegir formato por dashboard
 
-La vista de cargador (`/chargers/{source_id}/{charger_id}`) incluye **Descargar CSV** junto a **Dashboard**. El enlace descarga las **todas las sesiones registradas** para la identidad exacta `(source_id, charger_id)`, no solo las 20 sesiones de la página actual. La exportación es de solo lectura, deduplica por identidad con prioridad local frente a réplicas Collector, mantiene las sesiones abiertas y de energía cero y deja vacíos los datos que no se midieron. El nombre de archivo contiene origen y cargador. La zona horaria corresponde a la selección válida del dashboard.
+La vista de cargador (`/chargers/{source_id}/{charger_id}`) incluye **Descargar CSV** junto a **Dashboard**. El enlace descarga las **todas las sesiones registradas** para la identidad exacta `(source_id, charger_id)` y, en el origen actual, sus históricos vinculados y autorizados, no solo las 20 sesiones de la página actual. La exportación es de solo lectura, deduplica por identidad con prioridad local frente a réplicas Collector, mantiene las sesiones abiertas y de energía cero y deja vacíos los datos que no se midieron. El nombre de archivo contiene origen y cargador. La zona horaria corresponde a la selección válida del dashboard.
 
 La vista individual de sesión también incluye **Descargar CSV** en la misma barra de acciones. El archivo usa el mismo perfil, zona horaria y encabezados que el CSV del cargador, con una sola fila para la identidad exacta `(source_id, charger_id, transaction_id)`. No incluye otras sesiones ni la serie de mediciones; conserva valores ausentes y requiere permiso de lectura de sesiones. El nombre incluye el identificador de sesión.
 
@@ -176,3 +176,36 @@ This is a low-concurrency baseline, **not** an external HTTP load test.
 Run against a copy of the warehouse if even repeated read queries could
 interfere with production operations. The database is opened read-only;
 no schema changes or migrations are performed.
+
+## Moving a charger to a different satellite
+
+A serial number or matching location alone does not establish continuity. On the
+collector, use the local operator CLI to link observed pairs with the same
+charger ID after verifying the physical handover. Preview, apply and read back:
+
+```sh
+ocpp-reports lineage --database /path/warehouse.sqlite --charger CP1 --current node-b --historical node-a
+ocpp-reports lineage --database /path/warehouse.sqlite --charger CP1 --current node-b --historical node-a --apply
+ocpp-reports lineage --database /path/warehouse.sqlite
+```
+
+Repeat --historical for additional origins in priority order. Preview reports the
+proposed links, physical connector session count and matching duplicates. Check
+them against the source records. Back up the current sidecar before changing it.
+The operator needs write access to the warehouse directory. The command replaces
+`warehouse.sqlite.lineage.json` atomically (0640, inherited directory group).
+Ensure the dashboard service can read that group. Keep this file alongside
+warehouse backups. To undo a link, preview the same exact arguments with
+--remove, then repeat with --remove --apply. No service restart is necessary.
+Remove a prior link before changing the current origin or reusing a source pair.
+
+The dashboard and v1 connector views use the configured current station even
+when stale. Its cumulative registers, status, power and freshness remain its own.
+Explicit source filters, archived device URLs and /api/snapshot retain source
+evidence. Current device pages and bulk CSV include authorized archived sessions.
+Each transaction and event links to its original source. Equal transaction IDs
+alone never suppress history. Matching closed sessions with the same connector,
+start and end instants and both meter registers are counted once across origins,
+preferring the current source. Missing boundaries stay distinct. Account and
+instance restrictions apply before grouping. An account lacking access to the
+current pair retains its historical view without seeing the current station.

@@ -602,11 +602,32 @@ def event_groups_page(
     database: str | Path, *, source_id: str | None = None, charger_id: str | None = None,
     allowed_source_ids: tuple[str, ...] | None = None, term: str = "", status: str = "",
     location: str = "", date_from: str = "", date_to: str = "", zone: str = "UTC",
-    page: int = 1, page_size: int = 10,
+    page: int = 1, page_size: int = 10, history_sources: tuple[str, ...] = (),
 ) -> dict:
     if page < 1 or page_size != 10:
         raise ValueError("Invalid event group page")
     if source_id and charger_id and not any((term, status, location, date_from, date_to)):
+        if history_sources:
+            if history_sources[0] != source_id:
+                raise ValueError("History does not match current source")
+            # Group per origin so an expansion always addresses its original event.
+            end = page * page_size
+            groups = []
+            for member in history_sources:
+                result = _scoped_groups_page(
+                    database, source_id=member, charger_id=charger_id,
+                    allowed_source_ids=allowed_source_ids, zone=zone,
+                    page=1, page_size=end + 1)
+                groups.extend(result["groups"])
+            def order(group):
+                try:
+                    stamp = datetime.fromisoformat(group["at"].replace("Z", "+00:00"))
+                    when = stamp.timestamp() if stamp.tzinfo else float("-inf")
+                except (AttributeError, ValueError, OverflowError, OSError):
+                    when = float("-inf")
+                return when, group["source_id"], group["first_event_id"]
+            groups.sort(key=order, reverse=True)
+            return {"groups": groups[end-page_size:end], "page": page, "has_next": len(groups) > end}
         return _scoped_groups_page(
             database, source_id=source_id, charger_id=charger_id,
             allowed_source_ids=allowed_source_ids, zone=zone,
