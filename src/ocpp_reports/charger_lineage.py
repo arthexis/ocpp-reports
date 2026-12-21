@@ -102,7 +102,7 @@ def _evidence(db, tables, source, charger):
     columns = ("connector_id", "started_at", "stopped_at", "meter_start_wh", "meter_stop_wh", "active")
     fields = ",".join(f"json_extract(payload,'$.{key}')" for key in columns)
     seen = set()
-    for row in db.execute(f"SELECT id,{fields} FROM (" + " UNION ALL ".join(branches) + ")",
+    for row in db.execute(f"SELECT id,{fields} FROM (" + " UNION ALL ".join(branches) + ") ORDER BY id",
                           (source, charger) * len(branches)):
         if type(row[0]) is int and row[0] not in seen:
             seen.add(row[0])

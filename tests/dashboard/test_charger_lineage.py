@@ -22,10 +22,10 @@ def warehouse(tmp_path):
     with sqlite3.connect(path) as db:
         ensure_collector_schema(db)
 
-        def insert(source, kind, key, **fields):
+        def insert(source, record_kind, key, **fields):
             payload = json.dumps({"charger_id": "cp", **fields})
             db.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
-                       (source, kind, str(key), 1, payload))
+                       (source, record_kind, str(key), 1, payload))
 
         for source in ("old", "new"):
             for n in range(3):
@@ -86,7 +86,7 @@ def test_views_counts_events_and_history(warehouse):
         assert [r["connector_id"] for r in rows] == numbers
         assert all(r["source_id"] == "new" and not r["connection_fresh"] for r in rows)
         html = client.get(f"/?charger_id=cp&connector_view={mode}").text
-        assert html.count('data-label="Cargador"') == len(numbers)
+        assert html.count('<td data-label="Cargador"') == len(numbers)
         assert '/chargers/old/cp?' not in html
         assert 'data-label="Cargas">4<' in html if 0 in numbers else html.count('data-label="Cargas">2<') == 2
     assert rows[0]["aggregate_energy_wh"] == 10000
@@ -131,3 +131,22 @@ def test_scoped_history(warehouse, source, other, total, by_account):
         assert len(client.get(f"/chargers/{source}/cp/report.csv").text.splitlines()) == total + 1
     finally:
         current_scope.reset(token)
+
+
+def test_paging_is_applied_after_linking(warehouse):
+    with sqlite3.connect(warehouse) as db:
+        for tx in range(10, 35):
+            payload = dict(charger_id="cp", id=tx, connector_id=1, started_at="2026-09-01T01:00:00Z",
+                           state="incomplete", energy_wh=None, active=False)
+            db.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
+                       ("old", "transaction", str(tx), tx, json.dumps(payload)))
+    link(warehouse)
+    client = TestClient(create_app(warehouse))
+    api = "/api/v1/transactions?charger_id=cp&page="
+    first, second = [client.get(api + str(p)).json() for p in (1, 2)]
+    assert first["total"] == second["total"] == 29
+    assert len(first["items"]) == 20 and len(second["items"]) == 9
+    assert len({(row["source_id"], row["id"]) for row in first["items"] + second["items"]}) == 29
+    detail = client.get("/chargers/new/cp?tx_page=2")
+    assert "/transactions/old/cp/10?" in detail.text
+    assert "/transactions/new/cp/1?" not in detail.text
