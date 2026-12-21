@@ -19,7 +19,7 @@ CHARGER_HEADERS = (*HEADERS[:-1], "RFID")
 
 
 def charger_transactions(database: str | Path, *, source_id: str, charger_id: str,
-                         transaction_id: int | None = None
+                         transaction_id: int | None = None, linked=None
                          ) -> tuple[list[dict], str] | None:
     """Return (deduplicated sessions, location) or None for an unknown identity.
 
@@ -31,6 +31,20 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
     writes are performed. A malformed projection fails closed rather than
     emitting another charger's data.
     """
+    if linked and transaction_id is None and (source_id, charger_id) in linked.links:
+        combined = []
+        location = None
+        for member in linked.links[source_id, charger_id]:
+            found = charger_transactions(database, source_id=member, charger_id=charger_id)
+            if found is None:
+                continue
+            rows, label = found
+            if member == source_id:
+                location = label
+            combined.extend(row for row in rows
+                            if (member, charger_id, row["id"]) not in linked.excluded)
+        combined.sort(key=_end_date_key, reverse=True)
+        return (combined, location) if location is not None or combined else None
     path = Path(database).resolve()
     if not path.is_file():
         raise FileNotFoundError(path)

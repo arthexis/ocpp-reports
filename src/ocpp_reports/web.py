@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from .charger_lineage import history as load_history, visible_links
 from .warehouse_queries import snapshot
 from .warehouse.transaction_detail import transaction_detail
 from .warehouse.transaction_timeline import transaction_timeline, timeline_charts
@@ -324,42 +325,13 @@ def _operational_status_counts(connectors: list[dict]) -> dict[str, dict[str, in
 
 def _current_charger_connectors(data: dict, now: datetime,
                                 source_freshness: dict[str, str] | None = None) -> list[dict]:
-    """Select a whole live station from the newest online authorized source.
-
-    Keep historical evidence and explicit source-scoped views intact. Do not
-    infer an online source from a stale pipeline, missing connection flag,
-    or old charger activity. If no source is demonstrably online, retain the
-    existing source-specific rows instead of inventing a current owner.
-    """
-    if source_freshness is None:
-        source_freshness = {source["source_id"]: _source_freshness(source, now)
-                            for source in data["sources"]}
-    candidates = {}
-    for row in data["connectors"]:
-        source, charger = row.get("source_id"), row.get("charger_id")
-        if not source or not charger or source_freshness.get(source) != "fresh":
-            continue
-        if _connection_flag(row.get("connected")) is not True:
-            continue
-        activity = row.get("last_activity_at")
-        if activity is not None:
-            if _charger_activity_freshness(activity, now) != "fresh":
-                continue
-            evidence = activity
-        else:
-            evidence = row.get("observed_at")
-            if _freshness(evidence, now) != "fresh":
-                continue
-        stamp = datetime.fromisoformat(evidence.replace("Z", "+00:00"))
-        ranked = candidates.setdefault(charger, {})
-        if source not in ranked or stamp > ranked[source]:
-            ranked[source] = stamp
-    # Use one station-wide winner; ties have a stable source-ID tiebreaker.
-    winners = {charger: max(ranked, key=lambda source: (ranked[source], source))
-               for charger, ranked in candidates.items()}
-    return [row for row in data["connectors"]
-            if row.get("charger_id") not in winners
-            or row.get("source_id") == winners[row["charger_id"]]]
+    """Filter only explicitly linked, authorized pairs with a visible current station."""
+    rows = data["connectors"]
+    present = {(r.get("source_id"), r.get("charger_id")) for r in rows}
+    hidden = {(source, charger)
+              for (current, charger), members in data.get("lineage", {}).items()
+              if (current, charger) in present for source in members[1:]}
+    return [r for r in rows if (r.get("source_id"), r.get("charger_id")) not in hidden]
 
 
 def project_dashboard_connectors(data: dict, *, now: datetime, connector_view: str = "combined",
@@ -567,8 +539,13 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
     templates.env.filters["status_label"] = _status_label
     templates.env.filters["age_label"] = _age_label
 
+    def device_history(source_id, charger_id):
+        links = visible_links(warehouse, allowed_source_ids, current_scope.get(), charger_id)
+        key = source_id, charger_id
+        return load_history(warehouse, {key: links[key]} if key in links else {})
+
     def read(source_id: str | None, charger_id: str | None, limit: int, *, transaction_pagination: dict | None = None,
-             skip_events: bool = False):
+             skip_events: bool = False, raw: bool = False):
         if allowed_source_ids is not None and source_id and source_id not in allowed_source_ids:
             raise HTTPException(403, "Source is not available in this dashboard")
         try:
@@ -577,8 +554,17 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 options["skip_events"] = True
             if current_scope.get() is not None:
                 options["allowed_chargers"] = current_scope.get()
-            return snapshot(warehouse, source_id=source_id, charger_id=charger_id, limit=limit,
+            links = {} if raw or source_id else visible_links(
+                warehouse, allowed_source_ids, current_scope.get(), charger_id)
+            linked = load_history(warehouse, links) if links and transaction_pagination else None
+            if linked:
+                options["transaction_pagination"] = dict(transaction_pagination, excluded=linked.excluded)
+            data = snapshot(warehouse, source_id=source_id, charger_id=charger_id, limit=limit,
                             allowed_source_ids=allowed_source_ids, **options)
+            if links:
+                data["lineage"] = links
+                data["linked_history"] = linked
+            return data
         except FileNotFoundError as exc:
             raise HTTPException(503, str(exc)) from exc
         except (ValueError, OSError) as exc:
@@ -830,8 +816,13 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         for connector in connector_rows:
             key = (connector.get("source_id"), connector.get("charger_id"),
                    connector.get("connector_id"))
-            connector["last_charge_at"] = latest_charge_at.get(key)
-            connector["charge_count"] = charge_counts.get(key, 0)
+            linked = data.get("linked_history")
+            if linked and key[:2] in linked.links:
+                connector["last_charge_at"] = linked.latest.get(key)
+                connector["charge_count"] = linked.counts[key]
+            else:
+                connector["last_charge_at"] = latest_charge_at.get(key)
+                connector["charge_count"] = charge_counts.get(key, 0)
         is_admin = current_scope.get() is None and (not hasattr(request.state, "principal") or request.state.principal.role.value == "admin")
         if not is_admin:
             data["events"] = []
@@ -894,6 +885,10 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         sql_page = dict(term="", status="", location="", date_from="",
                         date_to="", zone=selected_zone, view="all", page=tx_page,
                         connector_id=connector_id)
+        linked = device_history(source_id, charger_id)
+        members = linked.links.get((source_id, charger_id), (source_id,))
+        if linked.links:
+            sql_page.update(history_sources=members, excluded=linked.excluded)
         data = read(source_id, charger_id, 100, transaction_pagination=sql_page,
                     skip_events=True)
         now = datetime.now(timezone.utc)
@@ -931,7 +926,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 events = event_groups_page(
                     warehouse, source_id=source_id, charger_id=charger_id,
                     allowed_source_ids=allowed_source_ids, zone=selected_zone,
-                    page=event_page)
+                    page=event_page, **({"history_sources": members} if linked.links else {}))
             except (ValueError, OSError, sqlite3.Error) as exc:
                 raise HTTPException(503, "Event history unavailable") from exc
             event_groups, event_has_next = events["groups"], events["has_next"]
@@ -947,7 +942,8 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
             charger_energy_30_days(
                 warehouse, source_id=source_id, charger_id=charger_id,
                 allowed_source_ids=allowed_source_ids, zone=selected_zone, now=now,
-                physical_connector_ids=[row.get("connector_id") for row in connectors])
+                physical_connector_ids=[row.get("connector_id") for row in connectors],
+                **({"linked": linked} if linked.links else {}))
             if connector_id is None else None
         )
         physical_connector_count = sum(
@@ -996,8 +992,9 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
         if selected_zone not in zones:
             raise HTTPException(422, "Unsupported dashboard timezone")
         try:
+            linked = device_history(source_id, charger_id)
             found = charger_transactions(warehouse, source_id=source_id,
-                                         charger_id=charger_id)
+                                         charger_id=charger_id, linked=linked)
             if found is None:
                 raise HTTPException(404, "Device not found")
             transactions, location = found
@@ -1408,9 +1405,11 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN")  # Read both projections in the same snapshot.
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                linked = load_history(warehouse, visible_links(
+                    warehouse, allowed_source_ids, current_scope.get()))
                 result = query_transaction_page(
                     db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
-                    allowed_chargers=current_scope.get(),
+                    allowed_chargers=current_scope.get(), excluded=linked.excluded,
                     term="", status="", location="", date_from=date_from, date_to=date_to, zone=selected_zone,
                     view="all", page=page, rfid=rfid, card_history=True, others=otros,
                 )
@@ -1418,7 +1417,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
                 # Read only the same authorized card projection, including old sessions.
                 history = result if period == "all" else query_transaction_page(
                     db, tables, source_id=None, charger_id=None, allowed_source_ids=allowed_source_ids,
-                    allowed_chargers=current_scope.get(),
+                    allowed_chargers=current_scope.get(), excluded=linked.excluded,
                     term="", status="", location="", date_from="", date_to="", zone=selected_zone,
                     view="all", page=1, rfid=rfid, card_history=True, others=otros,
                 )
@@ -1554,7 +1553,7 @@ def create_app(database: str | Path, *, allowed_source_ids: tuple[str, ...] | No
     @app.get("/api/snapshot")
     def api_snapshot(request: Request, source_id: str | None = None, charger_id: str | None = None,
                      limit: int = Query(100, ge=1, le=500)):
-        data = read(source_id, charger_id, limit)
+        data = read(source_id, charger_id, limit, raw=True)
         principal = getattr(request.state, "principal", None)
         if principal is not None and (principal.role.value != "admin" or current_scope.get() is not None):
             data = {**data, "events": [], "sources": []}

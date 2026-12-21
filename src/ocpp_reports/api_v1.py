@@ -131,7 +131,8 @@ def register_api_v1(app, read, *, timezones: tuple[str, ...] = ("UTC",)):
 
     @app.get("/api/v1/filters", tags=["Dashboard API v1"], response_model=FiltersResponse, dependencies=[Depends(documented_auth)])
     def filters(request: Request, source_id: str | None = None):
-        rows = visible(request, source_id, None, 500)["connectors"]
+        data = visible(request, source_id, None, 500)
+        rows = _current_charger_connectors(data, datetime.now(timezone.utc))
         return {"source_ids": sorted({r["source_id"] for r in rows if r.get("source_id")}),
                 "charger_ids": sorted({r["charger_id"] for r in rows if r.get("charger_id")}),
                 "locations": sorted({r["location"] for r in rows if r.get("location")})}
