@@ -44,7 +44,7 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
             combined.extend(row for row in rows
                             if (member, charger_id, row["id"]) not in linked.excluded)
         combined.sort(key=_end_date_key, reverse=True)
-        return (combined, location) if location is not None else None
+        return (combined, location) if location is not None or combined else None
     path = Path(database).resolve()
     if not path.is_file():
         raise FileNotFoundError(path)

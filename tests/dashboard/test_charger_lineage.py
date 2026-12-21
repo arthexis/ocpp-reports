@@ -23,7 +23,7 @@ def warehouse(tmp_path):
         ensure_collector_schema(db)
 
         def insert(source, kind, key, **fields):
-            payload = json.dumps(dict(charger_id="cp", **fields))
+            payload = json.dumps({"charger_id": "cp", **fields})
             db.execute("INSERT INTO collector_latest VALUES (?,?,?,?,?)",
                        (source, kind, str(key), 1, payload))
 

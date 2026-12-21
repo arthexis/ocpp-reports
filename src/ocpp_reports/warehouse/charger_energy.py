@@ -47,7 +47,7 @@ def charger_energy_30_days(database: str | Path, *, source_id: str,
     seen: set[int] = set()
 
     def include(tx_id, value):
-        if linked and (member, charger_id, tx_id) in linked.excluded:
+        if type(tx_id) is int and linked and (member, charger_id, tx_id) in linked.excluded:
             return
         if type(tx_id) is not int or tx_id in seen:
             return
