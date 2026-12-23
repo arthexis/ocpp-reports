@@ -643,7 +643,7 @@ def test_offline_chromium_tablet_header_and_compact_tables(tmp_path):
     with TestClient(app) as client, playwright.sync_playwright() as p:
         browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
         try:
-            for width in (390, 521, 700, 759, 760, 900, 1100, 1200):
+            for width in (390, 412, 520, 521, 700, 759, 760, 900, 1100, 1200):
                 mobile = width <= 520
                 context = browser.new_context(
                     viewport={"width": width, "height": 844}, is_mobile=mobile,
@@ -656,15 +656,19 @@ def test_offline_chromium_tablet_header_and_compact_tables(tmp_path):
                 assert page.locator(".connectors-panel th").all_inner_texts() == [
                     "Ubicación", "Cargador", "Conector", "Estado",
                     "Conexión", "Potencia", "Energía", "Cargas", "Última carga", "Recibido"]
-                if 521 <= width <= 1100:
+                if width <= 1100:
                     search = page.locator("#dashboard-search").bounding_box()
+                    submit = page.locator(".search-actions button").bounding_box()
                     profile = page.locator(".profile-menu summary").bounding_box()
-                    assert search and profile
-                    assert search["width"] >= width * .70, (width, search)
-                    assert 0 <= profile["x"] - (search["x"] + search["width"]) <= 24
-                    assert abs(search["y"] + search["height"]
-                               - profile["y"] - profile["height"]) <= 12
-                    assert profile["width"] >= 44 and profile["height"] >= 44
+                    assert search and submit and profile
+                    assert search["width"] + submit["width"] >= width * .70
+                    assert search["width"] >= width * .50
+                    for left, right in ((search, submit), (submit, profile)):
+                        assert 0 <= right["x"] - (left["x"] + left["width"]) <= 24
+                        assert abs(left["y"] - right["y"]) <= 2
+                        assert right["width"] >= 44 and right["height"] >= 44
+                    assert profile["x"] + profile["width"] <= width
+                if 521 <= width <= 1100:
                     hidden_connectors = (2, 7, 8, 9, 10) if width >= 760 else (2, 6, 7, 8, 9, 10)
                     for index in hidden_connectors:
                         cell = page.locator(".connectors-panel thead th").nth(index - 1)
