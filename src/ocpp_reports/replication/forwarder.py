@@ -5,6 +5,7 @@ import json
 import sqlite3
 import time
 import logging
+from contextlib import closing
 from pathlib import Path
 from typing import Callable
 
@@ -25,7 +26,7 @@ def local_evidence_source(database: Path) -> str:
 def confirmed_cursor(state: Path, source_id: str) -> int:
     if not state.exists():
         return 0
-    with sqlite3.connect(state) as db:
+    with closing(sqlite3.connect(state.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='forward_cursors'").fetchone():
             return 0
         row = db.execute("SELECT sequence FROM forward_cursors WHERE source_id=?",
@@ -46,8 +47,23 @@ def save_cursor(state: Path, source_id: str, cursor: int) -> None:
 
 def verify_source_binding(state: Path, node_id: str, evidence_source: str) -> None:
     """Persist mapping once, reject accidental identity switches without losing cursors."""
+    # The steady-state binding check must not open a writable connection.
+    # A new/legacy state still goes through the durable atomic binding below.
+    if state.is_file():
+        with closing(sqlite3.connect(state.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='source_bindings'").fetchone():
+                old = db.execute(
+                    "SELECT evidence_source FROM source_bindings WHERE node_id=?", (node_id,)
+                ).fetchone()
+                if old is not None:
+                    if old[0] != evidence_source:
+                        raise ValueError(
+                            f"CSMS evidence identity changed for {node_id}; explicit maintenance migration required"
+                        )
+                    return
     state.parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(state) as db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS source_bindings (
             node_id TEXT PRIMARY KEY, evidence_source TEXT NOT NULL
         )""")

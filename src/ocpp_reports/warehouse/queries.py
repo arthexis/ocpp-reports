@@ -112,7 +112,8 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
             connectors = [{**{k: v for k, v in dict(r).items() if k != "payload"},
                            "power_observed_at": json.loads(r["payload"]).get("power_observed_at"),
                            "energy_observed_at": json.loads(r["payload"]).get("energy_observed_at"),
-                           "status_observed_at": json.loads(r["payload"]).get("status_observed_at")}
+                           "status_observed_at": json.loads(r["payload"]).get("status_observed_at"),
+                           "last_activity_at": json.loads(r["payload"]).get("last_activity_at") or (json.loads(r["payload"]).get("charger") or {}).get("last_seen")}
                           for r in db.execute(
                 "SELECT source_id,charger_id,connector_id,status,connected,transaction_id,"
                 "power_w,energy_wh,observed_at,synced_at,payload FROM connector_state" + clause +
@@ -244,7 +245,7 @@ def snapshot(database: Path, *, source_id: str | None = None, charger_id: str | 
                         continue
                     identity = (source, charger, connector)
                     if identity not in existing_connectors:
-                        connectors.append({"source_id": source, **{key: payload.get(key) for key in ("charger_id", "connector_id", "status", "connected", "transaction_id", "power_w", "energy_wh", "observed_at", "synced_at", "power_observed_at", "energy_observed_at", "status_observed_at")}})
+                        connectors.append({"source_id": source, **{key: payload.get(key) for key in ("charger_id", "connector_id", "status", "connected", "transaction_id", "power_w", "energy_wh", "observed_at", "synced_at", "power_observed_at", "energy_observed_at", "status_observed_at", "last_activity_at")}})
                         existing_connectors.add(identity)
                 elif item["kind"] == "transaction":
                     charger = payload.get("charger_id")
