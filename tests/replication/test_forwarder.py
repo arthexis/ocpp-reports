@@ -79,3 +79,32 @@ def test_forwarder_refuses_ambiguous_local_sources(tmp_path):
         forward_once(warehouse, state, "source-b",
                      "https://collector.test/api/replication", "secret")
     assert not state.exists()
+
+
+def test_idle_forwarder_opens_only_read_only_databases_and_sends_nothing(tmp_path, monkeypatch):
+    import sqlite3
+    warehouse = tmp_path / "warehouse.sqlite"
+    state = tmp_path / "cursor.sqlite"
+    sync_page(warehouse, page())
+
+    def success(request):
+        return httpx.Response(200, json={"source_id": "sat-a", "ack": 1})
+
+    with httpx.Client(transport=httpx.MockTransport(success)) as client:
+        assert forward_once(warehouse, state, "sat-a", "https://collector.test/api/replication",
+                            "secret", client=client) == 1
+    before = state.read_bytes(), state.stat().st_mtime_ns
+    actual_connect = sqlite3.connect
+
+    def observe_connect(path, *args, **kwargs):
+        assert kwargs.get("uri") and str(path).endswith("?mode=ro")
+        return actual_connect(path, *args, **kwargs)
+
+    def unexpected(request):
+        raise AssertionError("An unchanged poll must not contact the collector")
+
+    monkeypatch.setattr(sqlite3, "connect", observe_connect)
+    with httpx.Client(transport=httpx.MockTransport(unexpected)) as client:
+        assert forward_once(warehouse, state, "sat-a", "https://collector.test/api/replication",
+                            "secret", client=client) == 1
+    assert (state.read_bytes(), state.stat().st_mtime_ns) == before

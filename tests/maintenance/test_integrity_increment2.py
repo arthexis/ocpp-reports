@@ -88,6 +88,7 @@ def test_measurement_age_is_independent_of_status_poll(tmp_path):
     connector = current_connectors(db)[0]
     assert connector["power_w"] == 7200
     assert connector["energy_wh"] == 15000
-    assert connector["observed_at"] == "2026-10-27T12:01:00Z"
+    # The empty poll is not new evidence; preserve the observation and measurement clocks.
+    assert connector["observed_at"] == "2026-10-27T12:00:00Z"
     assert connector["power_observed_at"] == "2026-10-27T11:59:59Z"
     assert connector["energy_observed_at"] == "2026-10-27T11:59:59Z"
