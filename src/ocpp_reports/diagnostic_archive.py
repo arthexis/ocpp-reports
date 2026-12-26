@@ -1,6 +1,9 @@
 """Immutable diagnostic archive transport, indexing, and explicit publication."""
 from __future__ import annotations
 
+import fcntl
+from contextlib import contextmanager
+from functools import wraps
 import hashlib
 import html
 import zipfile
@@ -28,6 +31,31 @@ def validate(source: str, cp: str) -> None:
         raise ValueError("Invalid source or charge point identity")
 
 
+@contextmanager
+def archive_writer(root: Path):
+    """Share the archive inode with other writers; defer during exclusive capture."""
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        identity = os.fstat(fd)
+        if not os.path.samestat(identity, root.lstat()):
+            raise OSError("Diagnostic archive changed before write")
+        yield
+        if not os.path.samestat(identity, root.lstat()):
+            raise OSError("Diagnostic archive changed during write")
+    finally:
+        os.close(fd)
+
+
+def _writing(function):
+    @wraps(function)
+    def held(root, *args, **kwargs):
+        with archive_writer(root):
+            return function(root, *args, **kwargs)
+    return held
+
+
 def connection(root: Path) -> sqlite3.Connection:
     root.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(root / "index.sqlite3")
@@ -39,6 +67,7 @@ def connection(root: Path) -> sqlite3.Connection:
     return db
 
 
+@_writing
 def store(root: Path, source: str, cp: str, name: str, stream, *, maximum: int = 100 * 1024 * 1024, received_at: str | None = None, commit_hook=None) -> dict:
     validate(source, cp)
     if not isinstance(name, str) or not name or len(name) > 255:
@@ -215,6 +244,7 @@ def _viewer_page(title: str, body: str, download: str) -> str:
             "<pre>" + html.escape(body) + "</pre></html>")
 
 
+@_writing
 def publish(root: Path, cp: str, source: str | None = None, *, rotate: bool = True) -> dict:
     """Rotate one CP's publication, or restore the previous state on failure."""
     if not CP.fullmatch(cp):
@@ -336,6 +366,7 @@ def publish(root: Path, cp: str, source: str | None = None, *, rotate: bool = Tr
 
 
 
+@_writing
 def refresh_published(root: Path) -> int:
     """Refresh only pages already authorized for publication; retain passwords."""
     if os.geteuid() != 0:
@@ -371,6 +402,11 @@ def revoke(cp: str) -> None:
         raise ValueError("Invalid charge point ID")
     if os.geteuid() != 0:
         raise PermissionError("Revocation requires root")
+    with archive_writer(DEFAULT_ARCHIVE):
+        _revoke(cp)
+
+
+def _revoke(cp: str) -> None:
     (CREDENTIALS / (cp + ".htpasswd")).unlink(missing_ok=True)
     (SNIPPETS / (cp + ".conf")).unlink(missing_ok=True)
     subprocess.run(["nginx", "-t"], check=True)
@@ -378,6 +414,7 @@ def revoke(cp: str) -> None:
     shutil.rmtree(PUBLIC / cp, ignore_errors=True)
 
 
+@_writing
 def import_local(root: Path, data_dir: Path, uploads_root: Path, source: str) -> int:
     """Import historical and new charger uploads without HTTP or CSMS mutations.
 
