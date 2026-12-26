@@ -10,7 +10,7 @@ import stat
 import time
 from contextlib import closing, contextmanager
 
-from .diagnostic_archive import connection, validate
+from .diagnostic_archive import archive_writer, connection, validate
 from .site_metadata import known_charger
 
 TTL = 7200
@@ -60,7 +60,7 @@ def digest(value):
 
 @contextmanager
 def index(root):
-    with closing(connection(root)) as db:
+    with archive_writer(root), closing(connection(root)) as db:
         db.row_factory = sqlite3.Row
         db.execute("""CREATE TABLE IF NOT EXISTS upload_requests (
             source TEXT NOT NULL, id TEXT NOT NULL, cp TEXT NOT NULL,
