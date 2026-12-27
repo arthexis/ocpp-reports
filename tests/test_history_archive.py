@@ -250,3 +250,42 @@ def test_wrong_manifest(staged, change):
     (stage / (sha + ".json")).write_text(json.dumps({**meta, **change}))
     with pytest.raises(ValueError):
         run(db, stage, "src", "cp", sha)
+
+
+def test_interval_index_includes_unknown_and_nested_intervals():
+    from ocpp_reports.history import Intervals
+
+    tx = record(BASE, dict(source_id="src", charge_point_id="cp", soc_unknown=255))
+    earlier = "2020-01-01T00:00:00+00:00"
+    idx = Intervals(
+        [
+            dict(tx, started_at=earlier, stopped_at=None),
+            dict(tx, started_at=earlier, stopped_at=tx["started_at"]),
+            dict(tx, started_at=None),
+            dict(tx, connector_id=9),
+            tx,
+        ]
+    )
+    assert sorted(s for _, s in idx.overlaps(tx)) == [
+        "ambiguous",
+        "ambiguous",
+        "matched",
+    ]
+
+
+def test_links_and_oversized_members():
+    for kind, size in [(tarfile.SYMTYPE, 0), (tarfile.REGTYPE, 262145)]:
+        header = tarfile.TarInfo("item.dat")
+        header.type = kind
+        header.size = size
+        with pytest.raises(ValueError):
+            list(members(header.tobuf() + bytes(1024)))
+
+
+def test_scope_precedes_history_projection(staged):
+    db, stage, meta = staged
+    args = (db, stage, "src", "cp", meta["sha256"])
+    run(*args, "import", run(*args)["preview"])
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE history_evidence SET payload='malformed' WHERE visible=1")
+    assert charger_transactions(db, source_id="another", charger_id="cp") is None

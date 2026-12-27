@@ -145,7 +145,7 @@ def transaction_page(
         args.extend(source_args)
     if "history_evidence" in tables:
         from ..history import projection
-        branches.append("SELECT * FROM (" + projection(db, tables) + ") t WHERE " + source_clause)
+        branches.append(projection(db, tables, source_clause))
         args.extend(source_args)
     if not branches:
         return {"cards": [], "card_points": [], "transactions": [], "counts": {"all": 0, "success": 0, "failed": 0, "active": 0},

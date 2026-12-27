@@ -89,7 +89,7 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
         if transaction_id is None and "history_evidence" in tables:
             from ..history import projection
             historical = [json.loads(p) for p, in db.execute(
-                "SELECT payload FROM (" + projection(db, tables) + ") WHERE source_id=? AND charger_id=?",
+                "SELECT payload FROM (" + projection(db, tables, "t.source_id=? AND t.charger_id=?") + ")",
                 (source_id, charger_id))]
         if transaction_id is not None and not by_id:
             return None
