@@ -49,15 +49,6 @@ def _digest(path, deadline):
 
 
 def _copy(source, destination, deadline):
-    # Never use immutable=1 to read a live WAL. Avoid opening a dormant
-    # WAL-mode database that would need to create missing auxiliary files.
-    with source.open("rb") as stream:
-        header = stream.read(20)
-    _require(len(header)==20 and header[:16]==b"SQLite format 3\x00")
-    if header[18]==2 or header[19]==2:
-        for suffix in ("-wal","-shm"):
-            info = Path(str(source)+suffix).lstat()
-            _require(stat.S_ISREG(info.st_mode) and info.st_nlink==1)
     _worker(source, destination, deadline)
 
 
@@ -117,6 +108,15 @@ def _restrict_writes(directory):
 
 def _restricted_copy(source, destination, deadline):
     _require(destination.parent not in source.parents)
+    # Never use immutable=1 to read a live WAL. Avoid opening a dormant
+    # WAL-mode database that would need to create missing auxiliary files.
+    with source.open("rb") as stream:
+        header = stream.read(20)
+    _require(len(header)==20 and header[:16]==b"SQLite format 3\x00")
+    if header[18]==2 or header[19]==2:
+        for suffix in ("-wal","-shm"):
+            info = Path(str(source)+suffix).lstat()
+            _require(stat.S_ISREG(info.st_mode) and info.st_nlink==1)
     # A fresh private destination is never promoted to a live DB here.
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)

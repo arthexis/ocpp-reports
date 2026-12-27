@@ -125,16 +125,45 @@ def test_last_wal_writer_closes_before_open(pair,tmp_path,monkeypatch):
     real = recovery._worker
     seen = []
     def close_at_open(source,dest,limit):
-        if source==db:
+        if source!=db:
+            return real(source,dest,limit)
+        # Synchronize after the child's own sidecar checks but before
+        # sqlite3.connect. Do not close the writer from the reader process.
+        import subprocess
+        import sys
+        worker = """
+from pathlib import Path
+import runpy, sqlite3, sys, time
+api = runpy.run_path(sys.argv[1])
+connect = sqlite3.connect
+def barrier(*args,**options):
+    if options.get("uri"):
+        print("open",flush=True)
+        assert input()=="proceed"
+    return connect(*args,**options)
+sqlite3.connect = barrier
+src, dst = map(Path,sys.argv[2:4])
+api["_restrict_writes"](dst.parent)
+try:
+    api["_restricted_copy"](src,dst,time.monotonic()+5)
+except sqlite3.OperationalError:
+    sys.exit(73)
+"""
+        with subprocess.Popen([sys.executable,"-IB","-c",worker,recovery.__file__,source,dest],
+                              stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True) as child:
+            assert child.stdout.readline().strip()=="open"
             writer.close()
             assert not list(tmp_path.glob("warehouse-*"))
             seen.append(db.read_bytes())
-        real(source,dest,limit)
+            child.communicate("proceed\n",timeout=8)
+            assert child.returncode==73
+            raise RuntimeError("Reports isolated snapshot incomplete")
     monkeypatch.setattr(recovery,"_worker",close_at_open)
     with pytest.raises(RuntimeError,match="snapshot incomplete"):
         recovery.capture_pair(db,state,tmp_path/"incomplete",**options())
     assert seen==[db.read_bytes()]
     assert not list(tmp_path.glob("warehouse-*"))
+    monkeypatch.setattr(recovery,"_worker",real)
     with closing(sqlite3.connect(db)) as restarted:
         restarted.execute("SELECT * FROM sources").fetchall()
         proof = recovery.capture_pair(db,state,tmp_path/"complete",**options())
@@ -149,11 +178,20 @@ def test_interrupted_worker_never_certifies_partial_state(pair,tmp_path,monkeypa
     initial = db.read_bytes(),state.read_bytes()
     run = subprocess.run
     def crash(args,**kw):
-        return run([sys.executable,"-IB","-c","import os; os._exit(75)"],**kw)
+        import json
+        _, destination, _ = json.loads(kw["input"])
+        if destination.endswith("forwarder.sqlite"):
+            return run(args,**kw)
+        return run([sys.executable,"-IB","-c",
+            "import os, sys\nwith open(sys.argv[1], 'xb') as f:\n"
+            "    f.write(b'partial')\n    f.flush()\n    os.fsync(f.fileno())\nos._exit(75)",
+            destination],**kw)
     with monkeypatch.context() as ctx:
         ctx.setattr(subprocess,"run",crash)
         with pytest.raises(RuntimeError,match="snapshot incomplete"):
             recovery.capture_pair(db,state,tmp_path/"broken",**options())
+    assert (tmp_path/"broken/forwarder.sqlite").stat().st_size>0
+    assert (tmp_path/"broken/warehouse.sqlite").read_bytes()==b"partial"
     assert initial==(db.read_bytes(),state.read_bytes())
     with pytest.raises(FileExistsError):
         recovery.capture_pair(db,state,tmp_path/"broken",**options())
