@@ -15,7 +15,6 @@ def pair(tmp_path):
     db = tmp_path/"warehouse"
     state = tmp_path/"forward"
     with closing(sqlite3.connect(db)) as conn, conn:
-        conn.execute("PRAGMA journal_mode=WAL")
         _schema(conn)
         conn.execute("INSERT INTO sources(source_id,cursor) VALUES('evidence',7)")
         conn.execute("INSERT INTO events VALUES('evidence',7,'{}')")
@@ -43,6 +42,7 @@ def test_cut_with_concurrent_ack_and_ingest(pair,tmp_path,monkeypatch):
     monkeypatch.setattr(recovery,"_copy",advance)
     out, restored = tmp_path/"out", tmp_path/"restored"
     with closing(sqlite3.connect(db)) as writer:
+        writer.execute("PRAGMA journal_mode=WAL")
         writer.execute("SELECT * FROM sources").fetchall()
         proof = recovery.capture_pair(db,state,out,**options())
     recovery.restore_pair(out,restored,expected=proof,**options())
@@ -55,7 +55,9 @@ def test_cut_with_concurrent_ack_and_ingest(pair,tmp_path,monkeypatch):
 
 
 def test_preserve_bound_but_unacknowledged(pair,tmp_path):
-    proof = recovery.capture_pair(*pair,tmp_path/"out",**options())
+    with pytest.raises(ValueError):
+        recovery.capture_pair(*pair,tmp_path/"unconfirmed",**options())
+    proof = recovery.capture_pair(*pair,tmp_path/"out",before_first_ack=True,**options())
     recovery.restore_pair(tmp_path/"out",tmp_path/"restored",expected=proof,**options())
     with closing(sqlite3.connect(tmp_path/"restored/forwarder.sqlite")) as db:
         assert not db.execute("SELECT name FROM sqlite_master WHERE name='forward_cursors'").fetchall()
@@ -65,6 +67,7 @@ def test_preserve_bound_but_unacknowledged(pair,tmp_path):
 def test_reject(pair,tmp_path,fault):
     db,state = pair
     args = options()
+    save_cursor(state,"satellite",11)
     if fault=="ahead":
         save_cursor(state,"satellite",12)
     if fault=="different":
@@ -86,9 +89,28 @@ def test_reject(pair,tmp_path,fault):
 
 
 def test_tamper(pair,tmp_path):
+    save_cursor(pair[1],"satellite",11)
     out = tmp_path/"out"
     proof = recovery.capture_pair(*pair,out,**options())
     (out/"forwarder.sqlite").write_bytes(b"unrelated")
     with pytest.raises(ValueError):
         recovery.restore_pair(out,tmp_path/"restore",expected=proof,**options())
     assert not (tmp_path/"restore").exists()
+
+
+def test_lost_cursor_is_not_a_first_start(pair,tmp_path):
+    save_cursor(pair[1],"satellite",11)
+    with closing(sqlite3.connect(pair[1])) as db, db:
+        db.execute("DELETE FROM forward_cursors")
+    for first in (True,False):
+        with pytest.raises(ValueError):
+            recovery.capture_pair(*pair,tmp_path/str(first),before_first_ack=first,**options())
+
+
+def test_dormant_wal_does_not_gain_sidecars(pair,tmp_path):
+    save_cursor(pair[1],"satellite",11)
+    with closing(sqlite3.connect(pair[0])) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+    with pytest.raises(FileNotFoundError):
+        recovery.capture_pair(*pair,tmp_path/"out",**options())
+    assert not list(tmp_path.glob("warehouse-*"))

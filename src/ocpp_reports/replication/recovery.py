@@ -13,6 +13,7 @@ import time
 class Pair:
     warehouse_sha256: str
     state_sha256: str
+    before_first_ack: bool
 
 
 def _require(ok):
@@ -48,6 +49,15 @@ def _digest(path, deadline):
 
 
 def _copy(source, destination, deadline):
+    # Never use immutable=1 to read a live WAL. Avoid opening a dormant
+    # WAL-mode database that would need to create missing auxiliary files.
+    with source.open("rb") as stream:
+        header = stream.read(20)
+    _require(len(header)==20 and header[:16]==b"SQLite format 3\x00")
+    if header[18]==2 or header[19]==2:
+        for suffix in ("-wal","-shm"):
+            info = Path(str(source)+suffix).lstat()
+            _require(stat.S_ISREG(info.st_mode) and info.st_nlink==1)
     # A fresh private destination is never promoted to a live DB here.
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
@@ -74,7 +84,7 @@ def _one(db, sql, parameters=()):
     return rows[0]
 
 
-def _validate(warehouse, state, node_id, deadline):
+def _validate(warehouse, state, node_id, deadline, before_first_ack):
     _require(type(node_id) is str and node_id.strip())
     with closing(_open(warehouse, deadline)) as db, closing(_open(state, deadline)) as ack:
         for connection in (db, ack):
@@ -89,10 +99,12 @@ def _validate(warehouse, state, node_id, deadline):
         _require(db.execute("SELECT 1 FROM replication_changes WHERE source_id<>? LIMIT 1",
                             (source,)).fetchone() is None)
         table = ack.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='forward_cursors'")
-        if table.fetchone():
+        found = table.fetchone() is not None
+        _require(type(before_first_ack) is bool and found != before_first_ack)
+        if found:
             rows = ack.execute("SELECT source_id,sequence FROM forward_cursors").fetchmany(2)
+            _require(len(rows)==1 and rows[0][0]==node_id)
             if rows:
-                _require(len(rows)==1 and rows[0][0]==node_id)
                 sequence = rows[0][1]
                 _require(type(sequence) is int and sequence >= 0)
                 if sequence:
@@ -107,8 +119,8 @@ def verify_pair(warehouse, state, *, node_id, expected, deadline):
     """Check isolated standalone files only. Never a grant to resume forwarding."""
     warehouse, state = Path(warehouse), Path(state)
     _require(isinstance(expected, Pair))
-    _require(Pair(_digest(warehouse, deadline), _digest(state, deadline)) == expected)
-    _validate(warehouse, state, node_id, deadline)
+    _require(Pair(_digest(warehouse, deadline), _digest(state, deadline), expected.before_first_ack) == expected)
+    _validate(warehouse, state, node_id, deadline, expected.before_first_ack)
 
 
 def _new_directory(destination):
@@ -119,7 +131,7 @@ def _new_directory(destination):
     destination.mkdir(mode=0o700)
 
 
-def capture_pair(warehouse, state, destination, *, node_id, deadline):
+def capture_pair(warehouse, state, destination, *, node_id, deadline, before_first_ack=False):
     """Capture acknowledged position first and the append-only warehouse second.
 
     Caller supplies active bindings and excludes destructive reseed, rotation
@@ -135,8 +147,8 @@ def capture_pair(warehouse, state, destination, *, node_id, deadline):
     _copy(state, cursor, deadline)
     _copy(warehouse, saved, deadline)
     _require(identities == (_identity(warehouse), _identity(state)))
-    _validate(saved, cursor, node_id, deadline)
-    pair = Pair(_digest(saved, deadline), _digest(cursor, deadline))
+    _validate(saved, cursor, node_id, deadline, before_first_ack)
+    pair = Pair(_digest(saved, deadline), _digest(cursor, deadline), before_first_ack)
     fd = os.open(destination, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         os.fsync(fd)
