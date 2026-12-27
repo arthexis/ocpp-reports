@@ -111,7 +111,7 @@ def test_dormant_wal_does_not_gain_sidecars(pair,tmp_path):
     save_cursor(pair[1],"satellite",11)
     with closing(sqlite3.connect(pair[0])) as db:
         db.execute("PRAGMA journal_mode=WAL")
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(RuntimeError,match="Reports isolated snapshot incomplete"):
         recovery.capture_pair(*pair,tmp_path/"out",**options())
     assert not list(tmp_path.glob("warehouse-*"))
 
