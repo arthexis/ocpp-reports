@@ -19,3 +19,14 @@ This is a local pair. A restore is not permission to release a forwarder.
 Compare the recovered CSMS evidence lineage and head with local ingestion and
 confirm the downstream acknowledgement before live activation. A different
 identity, rollback or missing history requires the collector maintenance path.
+
+## Read-only source boundary
+
+Each online copy runs in a fresh isolated Python process on Linux x86-64
+or arm64. Landlock ABI 3 or newer must be enabled. Only the newly created
+capture directory permits file writes. This includes SQLite journal and
+shared-memory extensions. A closing writer that removes WAL auxiliaries
+may prevent a read. The worker cannot recreate them or write into the source.
+Missing support, worker failure, timeout and incomplete directories never
+grant a successful pair. Retry with a fresh private path after resolving the
+condition. No sandbox restrictions are applied to the service or caller.

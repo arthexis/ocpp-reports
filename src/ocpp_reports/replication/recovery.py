@@ -58,6 +58,65 @@ def _copy(source, destination, deadline):
         for suffix in ("-wal","-shm"):
             info = Path(str(source)+suffix).lstat()
             _require(stat.S_ISREG(info.st_mode) and info.st_nlink==1)
+    _worker(source, destination, deadline)
+
+
+def _worker(source, destination, deadline):
+    # The caller and concurrent application writers retain their own access.
+    # Only the fresh worker gets a restricted write view.
+    import json
+    import subprocess
+    import sys
+    try:
+        child = subprocess.run([sys.executable, "-IB", str(Path(__file__).resolve())],
+                               input=json.dumps([str(source), str(destination), deadline]).encode(),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=_remaining(deadline))
+    except subprocess.TimeoutExpired as exc:
+        raise TimeoutError("Reports snapshot worker deadline") from exc
+    if child.returncode == 72:
+        raise RuntimeError("Reports read-only snapshot sandbox unavailable")
+    if child.returncode != 0:
+        raise RuntimeError("Reports isolated snapshot incomplete")
+
+
+def _restrict_writes(directory):
+    """Linux Landlock ABI 3+, limited to the private capture directory."""
+    import ctypes
+    import platform
+    import sys
+    if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64"):
+        raise RuntimeError("unsupported snapshot platform")
+    libc = ctypes.CDLL(None, use_errno=True)
+    create, add, restrict = 444, 445, 446
+    if libc.syscall(create, None, 0, 1) < 3:
+        raise RuntimeError("Landlock ABI 3 required")
+    # WRITE_FILE, REMOVE_DIR through MAKE_SYM, REFER and TRUNCATE.
+    rights = (1 << 1) | sum(1 << bit for bit in range(4, 15))
+    attr = ctypes.c_uint64(rights)
+    ruleset = libc.syscall(create, ctypes.byref(attr), ctypes.sizeof(attr), 0)
+    if ruleset < 0:
+        raise RuntimeError("Landlock ruleset unavailable")
+    class Below(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int)]
+    try:
+        fd = os.open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            # Allow regular SQLite files, rollback journals and unlink only here.
+            rule = Below((1 << 1) | (1 << 5) | (1 << 8) | (1 << 14), fd)
+            if (libc.syscall(add, ruleset, 1, ctypes.byref(rule), 0) != 0
+                    or libc.prctl(38, 1, 0, 0, 0) != 0
+                    or libc.syscall(restrict, ruleset, 0) != 0):
+                raise RuntimeError("cannot restrict snapshot writes")
+        finally:
+            os.close(fd)
+    finally:
+        os.close(ruleset)
+
+
+def _restricted_copy(source, destination, deadline):
+    _require(destination.parent not in source.parents)
     # A fresh private destination is never promoted to a live DB here.
     fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
@@ -175,3 +234,14 @@ def restore_pair(source, destination, *, node_id, expected, deadline):
     verify_pair(destination/warehouse.name,destination/state.name,node_id=node_id,
                 expected=expected,deadline=deadline)
     return expected
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    src_name, dst_name, end = json.load(sys.stdin)
+    try:
+        _restrict_writes(Path(dst_name).parent)
+    except (RuntimeError, OSError):
+        sys.exit(72)
+    _restricted_copy(Path(src_name), Path(dst_name), end)

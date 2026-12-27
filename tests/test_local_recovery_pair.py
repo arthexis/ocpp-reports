@@ -114,3 +114,48 @@ def test_dormant_wal_does_not_gain_sidecars(pair,tmp_path):
     with pytest.raises(FileNotFoundError):
         recovery.capture_pair(*pair,tmp_path/"out",**options())
     assert not list(tmp_path.glob("warehouse-*"))
+
+
+def test_last_wal_writer_closes_before_open(pair,tmp_path,monkeypatch):
+    db,state = pair
+    save_cursor(state,"satellite",11)
+    writer = sqlite3.connect(db)
+    writer.execute("PRAGMA journal_mode=WAL")
+    writer.execute("SELECT * FROM sources").fetchall()
+    real = recovery._worker
+    seen = []
+    def close_at_open(source,dest,limit):
+        if source==db:
+            writer.close()
+            assert not list(tmp_path.glob("warehouse-*"))
+            seen.append(db.read_bytes())
+        real(source,dest,limit)
+    monkeypatch.setattr(recovery,"_worker",close_at_open)
+    with pytest.raises(RuntimeError,match="snapshot incomplete"):
+        recovery.capture_pair(db,state,tmp_path/"incomplete",**options())
+    assert seen==[db.read_bytes()]
+    assert not list(tmp_path.glob("warehouse-*"))
+    with closing(sqlite3.connect(db)) as restarted:
+        restarted.execute("SELECT * FROM sources").fetchall()
+        proof = recovery.capture_pair(db,state,tmp_path/"complete",**options())
+        recovery.restore_pair(tmp_path/"complete",tmp_path/"replay",expected=proof,**options())
+
+
+def test_interrupted_worker_never_certifies_partial_state(pair,tmp_path,monkeypatch):
+    import subprocess
+    import sys
+    db,state = pair
+    save_cursor(state,"satellite",11)
+    initial = db.read_bytes(),state.read_bytes()
+    run = subprocess.run
+    def crash(args,**kw):
+        return run([sys.executable,"-IB","-c","import os; os._exit(75)"],**kw)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(subprocess,"run",crash)
+        with pytest.raises(RuntimeError,match="snapshot incomplete"):
+            recovery.capture_pair(db,state,tmp_path/"broken",**options())
+    assert initial==(db.read_bytes(),state.read_bytes())
+    with pytest.raises(FileExistsError):
+        recovery.capture_pair(db,state,tmp_path/"broken",**options())
+    proof = recovery.capture_pair(db,state,tmp_path/"new",**options())
+    recovery.restore_pair(tmp_path/"new",tmp_path/"verified",expected=proof,**options())
