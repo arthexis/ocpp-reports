@@ -1,0 +1,94 @@
+"""Recovery of a satellite warehouse and its distinct forwarder binding."""
+from contextlib import closing
+import sqlite3
+import time
+
+import pytest
+
+from ocpp_reports.replication import recovery
+from ocpp_reports.replication.forwarder import confirmed_cursor, save_cursor, verify_source_binding
+from ocpp_reports.warehouse.schema import _schema
+
+
+@pytest.fixture
+def pair(tmp_path):
+    db = tmp_path/"warehouse"
+    state = tmp_path/"forward"
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        _schema(conn)
+        conn.execute("INSERT INTO sources(source_id,cursor) VALUES('evidence',7)")
+        conn.execute("INSERT INTO events VALUES('evidence',7,'{}')")
+        conn.execute("INSERT INTO replication_changes VALUES(11,'evidence','event','7','{}')")
+    verify_source_binding(state,"satellite","evidence")
+    return db,state
+
+
+def options():
+    return dict(node_id="satellite", deadline=time.monotonic()+10)
+
+
+def test_cut_with_concurrent_ack_and_ingest(pair,tmp_path,monkeypatch):
+    db,state = pair
+    save_cursor(state,"satellite",11)
+    original = recovery._copy
+    def advance(source,target,limit):
+        original(source,target,limit)
+        if source==state:
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("INSERT INTO events VALUES('evidence',9,'{}')")
+                conn.execute("UPDATE sources SET cursor=9")
+                conn.execute("INSERT INTO replication_changes VALUES(15,'evidence','event','9','{}')")
+            save_cursor(state,"satellite",15)
+    monkeypatch.setattr(recovery,"_copy",advance)
+    out, restored = tmp_path/"out", tmp_path/"restored"
+    with closing(sqlite3.connect(db)) as writer:
+        writer.execute("SELECT * FROM sources").fetchall()
+        proof = recovery.capture_pair(db,state,out,**options())
+    recovery.restore_pair(out,restored,expected=proof,**options())
+    assert confirmed_cursor(restored/"forwarder.sqlite","satellite")==11
+    assert confirmed_cursor(state,"satellite")==15
+    with closing(sqlite3.connect(restored/"warehouse.sqlite")) as replay:
+        assert replay.execute("SELECT cursor FROM sources").fetchone()==(9,)
+    with pytest.raises(FileExistsError):
+        recovery.restore_pair(out,restored,expected=proof,**options())
+
+
+def test_preserve_bound_but_unacknowledged(pair,tmp_path):
+    proof = recovery.capture_pair(*pair,tmp_path/"out",**options())
+    recovery.restore_pair(tmp_path/"out",tmp_path/"restored",expected=proof,**options())
+    with closing(sqlite3.connect(tmp_path/"restored/forwarder.sqlite")) as db:
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name='forward_cursors'").fetchall()
+
+
+@pytest.mark.parametrize("fault",["ahead","different","ingestion","missing","wrong-node","expired"])
+def test_reject(pair,tmp_path,fault):
+    db,state = pair
+    args = options()
+    if fault=="ahead":
+        save_cursor(state,"satellite",12)
+    if fault=="different":
+        with closing(sqlite3.connect(state)) as s, s:
+            s.execute("UPDATE source_bindings SET evidence_source='foreign'")
+    if fault=="ingestion":
+        with closing(sqlite3.connect(db)) as s, s:
+            s.execute("UPDATE sources SET cursor=10")
+    if fault=="missing":
+        state = tmp_path/"unknown"
+    if fault=="wrong-node":
+        args["node_id"]="other"
+    if fault=="expired":
+        args["deadline"]=time.monotonic()-1
+    with pytest.raises((ValueError,TimeoutError,FileNotFoundError)):
+        recovery.capture_pair(db,state,tmp_path/"out",**args)
+    if fault=="missing":
+        assert not state.exists()
+
+
+def test_tamper(pair,tmp_path):
+    out = tmp_path/"out"
+    proof = recovery.capture_pair(*pair,out,**options())
+    (out/"forwarder.sqlite").write_bytes(b"unrelated")
+    with pytest.raises(ValueError):
+        recovery.restore_pair(out,tmp_path/"restore",expected=proof,**options())
+    assert not (tmp_path/"restore").exists()
