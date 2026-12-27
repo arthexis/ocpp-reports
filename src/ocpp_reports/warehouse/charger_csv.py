@@ -85,10 +85,16 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
                 tx_id = _check_identity(transaction, charger_id, transaction_id)
                 by_id.setdefault(tx_id, transaction)
 
+        historical = []
+        if transaction_id is None and "history_evidence" in tables:
+            from ..history import projection
+            historical = [json.loads(p) for p, in db.execute(
+                "SELECT payload FROM (" + projection(db, tables) + ") WHERE source_id=? AND charger_id=?",
+                (source_id, charger_id))]
         if transaction_id is not None and not by_id:
             return None
 
-        found = bool(by_id)
+        found = bool(by_id or historical)
         if not found and "connector_state" in tables:
             found = db.execute(
                 "SELECT 1 FROM connector_state WHERE source_id=? AND charger_id=? LIMIT 1",
@@ -113,6 +119,7 @@ def charger_transactions(database: str | Path, *, source_id: str, charger_id: st
                     if transaction_id is not None or not _legacy_placeholder(by_id[key])]
     # Stable ID tie break; keep undated ends below dated ends but order
     # unfinished sessions by their actual start instant, newest first.
+    transactions.extend(historical)
     transactions.sort(key=_end_date_key, reverse=True)
     return transactions, location
 
@@ -184,7 +191,7 @@ def render_charger_csv(transactions: list[dict], *, location: str, timezone: str
     output, writer = writer_buffer(CHARGER_HEADERS)
     for tx in transactions:
         values = [
-            location,
+            location + " [IOCharger historical]" if tx.get("state") == "historical" else location,
             tx.get("connector_id"),
             local_date(tx.get("started_at"), zone, iso=iso),
             local_date(tx.get("stopped_at"), zone, iso=iso),

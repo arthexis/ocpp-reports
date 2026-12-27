@@ -1,0 +1,252 @@
+import io
+import json
+import sqlite3
+import subprocess
+import tarfile
+from pathlib import Path
+import sys
+
+import pytest
+from ocpp_reports.history import digest, run, members, record
+from ocpp_reports.warehouse.collector_schema import ensure_collector_schema
+from ocpp_reports.warehouse.charger_csv import charger_transactions, render_charger_csv
+from ocpp_reports.warehouse.transaction_pagination import transaction_page
+
+BASE = dict(
+    connectorId=1,
+    startTime=1700000000,
+    stopTime=1700000100,
+    meterStart=40,
+    meterStop=42,
+    startSoc=255,
+    stopSoc=60,
+    transactionId=7,
+    syncStart=2,
+    syncStop=2,
+    reason="test",
+    MeterValues=[],
+)
+
+
+def archive(records, name="record", mode="w:gz"):
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode=mode) as tf:
+        for i, row in enumerate(records):
+            data = json.dumps(row).encode()
+            item = tarfile.TarInfo(
+                name + str(i) + (".syn" if row["transactionId"] > 0 else ".dat")
+            )
+            item.size = len(data)
+            tf.addfile(item, io.BytesIO(data))
+    return stream.getvalue()
+
+
+@pytest.fixture
+def staged(tmp_path, monkeypatch):
+    token = "z" * 40
+    monkeypatch.setenv("REPORTS_HISTORY_TOKEN", token)
+    stage = tmp_path / "private"
+    stage.mkdir(mode=0o700)
+    db = tmp_path / "collector.sqlite"
+    with sqlite3.connect(db) as conn:
+        ensure_collector_schema(conn)
+        conn.execute(
+            "INSERT INTO collector_latest VALUES ('src','connector','a',1,?)",
+            (json.dumps(dict(charger_id="cp", connector_id=1)),),
+        )
+    data = archive(
+        [
+            BASE,
+            BASE,
+            dict(BASE, connectorId=2),
+            dict(BASE, connectorId=3, transactionId=0, meterStop=40),
+        ]
+    )
+    sha = digest(data)
+    meta = dict(
+        source_id="src",
+        charge_point_id="cp",
+        sha256=sha,
+        acquisition_id="synthetic",
+        soc_unknown=255,
+        time="unix-seconds-UTC",
+        meter="Wh",
+    )
+    for name, value in [
+        (sha + ".tar", data),
+        (sha + ".json", json.dumps(meta).encode()),
+        ("token.sha256", digest(token.encode()).encode()),
+    ]:
+        (stage / name).write_bytes(value)
+        (stage / name).chmod(0o600)
+    return db, stage, meta
+
+
+def test_entrypoints(staged):
+    db, stage, meta = staged
+    common = ["--database", str(db), "--stage", str(stage)]
+    args = {k: meta[k] for k in ("source_id", "charge_point_id", "sha256")}
+    exe = str(Path(sys.executable).with_name("ocpp-reports"))
+
+    def cli(*opts):
+        return json.loads(
+            subprocess.check_output(
+                [
+                    exe,
+                    "history",
+                    *common,
+                    "--source-id",
+                    "src",
+                    "--charge-point-id",
+                    "cp",
+                    "--sha256",
+                    args["sha256"],
+                    *opts,
+                ]
+            )
+        )
+
+    before = db.read_bytes()
+    preview = cli()
+    assert db.read_bytes() == before
+    assert [r["disposition"] for r in preview["records"]] == [
+        "new",
+        "duplicate",
+        "new",
+        "held",
+    ]
+    assert preview["records"][-1]["zero_energy"]
+    assert preview["records"][0]["unresolved_id"]
+
+    def mcp(*opts):
+        calls = [
+            ("initialize", {}),
+            ("tools/list", {}),
+            ("tools/call", dict(name="history_validate", arguments=args)),
+            (
+                "tools/call",
+                dict(
+                    name="history_import",
+                    arguments=dict(args, preview=preview["preview"]),
+                ),
+            ),
+        ]
+        lines = [
+            json.dumps(dict(jsonrpc="2.0", id=i, method=m, params=p))
+            for i, (m, p) in enumerate(calls)
+        ]
+        output = subprocess.check_output(
+            [exe, "history-mcp", *common, *opts],
+            input="\n".join(lines) + "\n",
+            text=True,
+        )
+        return list(map(json.loads, output.splitlines()))
+
+    readonly = mcp()
+    assert len(readonly[1]["result"]["tools"]) == 2 and "error" in readonly[-1]
+    assert db.read_bytes() == before
+    result = mcp("--enable-execute")
+    assert not result[2]["result"]["isError"]
+    receipt = json.loads(result[-1]["result"]["content"][0]["text"])
+    assert (stage / receipt["backup"]).is_file()
+    assert cli("--action", "import", "--preview", preview["preview"]) == receipt
+    rows, _ = charger_transactions(db, source_id="src", charger_id="cp")
+    assert len(rows) == 2
+    for profile in ["vendor", "vendor-csv"]:
+        assert (
+            render_charger_csv(
+                rows, location="Example", timezone="UTC", profile=profile
+            ).count("IOCharger")
+            == 2
+        )
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        page = transaction_page(
+            conn,
+            tables,
+            source_id="src",
+            charger_id="cp",
+            allowed_source_ids=("src",),
+            term="",
+            status="",
+            location="",
+            date_from="",
+            date_to="",
+            zone="UTC",
+            view="success",
+            page=1,
+            connector_id=1,
+        )
+        assert page["total"] == 1
+        tx = dict(rows[0], id=123, state="completed")
+        conn.execute(
+            "INSERT INTO collector_latest VALUES ('src','transaction','live',2,?)",
+            (json.dumps(tx),),
+        )
+    rows, _ = charger_transactions(db, source_id="src", charger_id="cp")
+    assert len(rows) == 2 and 123 in [t["id"] for t in rows]
+    cli("--action", "rollback", "--preview", preview["preview"])
+    assert charger_transactions(db, source_id="src", charger_id="cp")[0] == [tx]
+
+
+def test_refusals(staged, monkeypatch):
+    db, stage, meta = staged
+    args = (db, stage, "src", "cp", meta["sha256"])
+    preview = run(*args)["preview"]
+    with sqlite3.connect(db) as conn:
+        tx = record(BASE, meta)
+        tx.update(id=10, meter_stop_wh=47)
+        conn.execute(
+            "INSERT INTO collector_latest VALUES ('src','transaction','late',2,?)",
+            (json.dumps(tx),),
+        )
+    assert run(*args)["records"][0]["disposition"] == "conflict"
+    with pytest.raises(ValueError):
+        run(*args, "import", preview)
+    for change in [
+        dict(chargePointId="other"),
+        dict(startSoc=120),
+        dict(meterStop=1),
+        dict(stopTime=0),
+    ]:
+        with pytest.raises(ValueError):
+            record(dict(BASE, **change), meta)
+    assert len(list(members(archive([BASE], mode="w")))) == 1
+    with pytest.raises(ValueError):
+        list(members(archive([BASE], "../")))
+    monkeypatch.delenv("REPORTS_HISTORY_TOKEN")
+    with pytest.raises(ValueError):
+        run(*args)
+
+
+def test_failed_batch_rolls_back(staged):
+    db, stage, meta = staged
+    args = (db, stage, "src", "cp", meta["sha256"])
+    preview = run(*args)["preview"]
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE history_receipts(batch TEXT, receipt TEXT)")
+        conn.execute("""CREATE TRIGGER fail_receipt BEFORE INSERT ON history_receipts
+                     BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END""")
+    with pytest.raises(sqlite3.IntegrityError):
+        run(*args, "import", preview)
+    with sqlite3.connect(db) as conn:
+        assert not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='history_evidence'"
+        ).fetchone()
+        assert not conn.execute("SELECT 1 FROM history_receipts").fetchone()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"meter": "kWh"}, {"time": "local"}, {"soc_unknown": 0}, {"source_id": "other"}],
+)
+def test_wrong_manifest(staged, change):
+    db, stage, meta = staged
+    sha = meta["sha256"]
+    (stage / (sha + ".json")).write_text(json.dumps({**meta, **change}))
+    with pytest.raises(ValueError):
+        run(db, stage, "src", "cp", sha)
