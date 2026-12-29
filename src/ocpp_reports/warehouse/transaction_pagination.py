@@ -143,6 +143,10 @@ def transaction_page(
             " '' AS fallback_time FROM collector_latest t WHERE " + remote_clause
         )
         args.extend(source_args)
+    if "history_evidence" in tables:
+        from ..history import projection
+        branches.append(projection(db, tables, source_clause))
+        args.extend(source_args)
     if not branches:
         return {"cards": [], "card_points": [], "transactions": [], "counts": {"all": 0, "success": 0, "failed": 0, "active": 0},
                 "page": 1, "pages": 1, "total": 0}

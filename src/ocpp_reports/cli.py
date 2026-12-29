@@ -798,3 +798,33 @@ def lcd_hook_command(
     """Publish bounded charging status frames through the authenticated LCD route."""
     from .lcd_hook import run_worker
     run_worker(database, state, lcd=lcd, sound=sound, interval=interval, once=once)
+
+
+@app.command("history")
+def historical_archive(
+    database: Path = typer.Option(...),
+    stage: Path = typer.Option(...),
+    source_id: str = typer.Option(...),
+    charge_point_id: str = typer.Option(...),
+    sha256: str = typer.Option(...),
+    action: str = "preview",
+    preview: str = "",
+):
+    """Verify staged IOCharger evidence. Write only with import/rollback and preview digest."""
+    from .history import run
+    try:
+        result = run(database, stage, source_id, charge_point_id, sha256, action, preview)
+    except Exception:
+        typer.echo("History operation refused", err=True)
+        raise typer.Exit(2)
+    typer.echo(json.dumps(result))
+    if not result["valid"]:
+        raise typer.Exit(2)
+
+
+@app.command("history-mcp")
+def history_mcp(database: Path = typer.Option(...), stage: Path = typer.Option(...),
+                enable_execute: bool = False):
+    """Serve a private stdio history catalog pinned to one collector and staging directory."""
+    from .history_mcp import serve
+    serve(database, stage, enable_execute)
