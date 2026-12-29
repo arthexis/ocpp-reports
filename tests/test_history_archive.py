@@ -367,7 +367,7 @@ def test_interface_handover(staged):
         response = client.get("/chargers/src/cp/report.csv")
         assert response.status_code == 200
         header, *sessions = csv.reader(io.StringIO(response.text))
-        assert header[0] == "Ubicación" and header[-1] == "RFID"
+        assert header[0] == "UBICACIÓN" and header[-1] == "RFID"
         assert len(sessions) == 243
         recovered = [r for r in sessions if "IOCharger historical" in r[0]]
         assert len(recovered) == 30

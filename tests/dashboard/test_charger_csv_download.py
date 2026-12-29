@@ -74,7 +74,7 @@ def test_csv_download_all_rows_exact_scope_and_safe_cells(tmp_path):
     assert response.headers["content-type"].startswith("text/csv")
     data = rows(response)
     assert tuple(data[0]) == CHARGER_HEADERS == (
-        "Ubicación", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
+        "UBICACIÓN", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
         "WH INICIO", "WH FINAL", "WH USADOS", "% INICIAL", "% FINAL", "RFID")
     assert all(len(row) == 10 for row in data)
     assert "SUM(1,1)" not in response.text
@@ -126,17 +126,31 @@ def test_source_and_charger_required_even_if_other_source_has_same_id(tmp_path):
 
 
 @pytest.mark.parametrize("profile", ["vendor", "vendor-csv"])
-def test_transaction_csv_matches_charger_row_and_preserves_scope(tmp_path, profile):
+def test_transaction_csv_matches_charger_row_and_preserves_scope(tmp_path, profile, monkeypatch):
     db = tmp_path / "warehouse.sqlite"
     seed(db)
     client = TestClient(create_app(
         db, allowed_source_ids=("a",), csv_profile=profile,
         timezones=("America/Monterrey",)))
     suffix = "?tz=America/Monterrey"
-    charger = rows(client.get("/chargers/a/same/report.csv" + suffix))
+    from ocpp_reports.warehouse import charger_csv
+
+    def download(path):
+        response = client.get(path + suffix)
+        assert response.status_code == 200
+        # Preserve UTF-8 without BOM and compare all bytes after the first field.
+        assert response.content.startswith("UBICACIÓN,".encode("utf-8"))
+        with monkeypatch.context() as patch:
+            patch.setattr(charger_csv, "CHARGER_HEADERS", ("LOCACION", *CHARGER_HEADERS[1:]))
+            original = client.get(path + suffix)
+        assert original.status_code == 200
+        assert response.content == original.content.replace(b"LOCACION,", "UBICACIÓN,".encode(), 1)
+        return response
+
+    charger = rows(download("/chargers/a/same/report.csv"))
     for txid in (1, 23, 46):
         path = f"/transactions/a/same/{txid}/report.csv"
-        response = client.get(path + suffix)
+        response = download(path)
         assert response.status_code == 200
         assert rows(response) == [charger[0], charger[txid]]
         assert response.headers["content-disposition"] == (

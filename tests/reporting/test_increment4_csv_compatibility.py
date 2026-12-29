@@ -30,7 +30,7 @@ def summary():
 def test_legacy_vendor_csv_bytes():
     actual = render_vendor_csv(summary())
     expected = (
-        "Ubicación,CONECTOR,FECHA INICIO,FECHA FINAL,WH INICIO,WH FINAL,"
+        "UBICACIÓN,CONECTOR,FECHA INICIO,FECHA FINAL,WH INICIO,WH FINAL,"
         "WH USADOS,% INICIAL,% FINAL,RAZON FINAL\r\n"
         "Legacy Site,1,2026-10-04T12:00:00+00:00,"
         "2026-10-04T12:30:00+00:00,100,350,250,25,50,Normal\r\n"
@@ -41,7 +41,7 @@ def test_legacy_vendor_csv_bytes():
 def test_configurable_vendor_profile_bytes():
     actual = render_vendor(summary(), locations={"cp": "Mapped Site"})
     expected = (
-        "Ubicación,CONECTOR,FECHA INICIO,FECHA FINAL,WH INICIO,WH FINAL,"
+        "UBICACIÓN,CONECTOR,FECHA INICIO,FECHA FINAL,WH INICIO,WH FINAL,"
         "WH USADOS,% INICIAL,% FINAL,RAZON FINAL\r\n"
         "Mapped Site,1,2026-10-04 12:00:00,"
         "2026-10-04 12:30:00,100,350,250,20,60,Normal\r\n"
