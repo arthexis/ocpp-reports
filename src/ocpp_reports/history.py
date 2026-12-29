@@ -423,7 +423,42 @@ def fresh_backup(proof, database):
     )
 
 
-def runner_backup(database, stage, meta, data, batch, basis, preview, attestation):
+def seal_backup(stage, attestation):
+    request = json.loads(attestation, object_pairs_hook=unique)
+    key = request["run"]
+    require(Path(key).name == key and key not in ("", ".", ".."))
+    folder = stage.parent / key
+    identity = []
+    for name in (
+        "verified.json",
+        "warehouse.sqlite",
+        "restore.sqlite",
+        "warehouse.sqlite.lineage.json",
+        "restore.sqlite.lineage.json",
+    ):
+        info = (folder / name).lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+        require(info.st_uid == os.geteuid() and not info.st_mode & 0o077)
+        identity.append(
+            [
+                info.st_dev,
+                info.st_ino,
+                info.st_ctime_ns,
+                info.st_mtime_ns,
+                info.st_size,
+                info.st_mode,
+            ]
+        )
+    return hmac.digest(
+        os.environ["REPORTS_HISTORY_TOKEN"].encode(),
+        fingerprint([request, identity]).encode(),
+        "sha256",
+    ).hex()
+
+
+def runner_backup(
+    database, stage, meta, data, batch, basis, preview, attestation, preflight=False
+):
     """Only the admitted maintenance runner supplies this private import environment."""
     import re
 
@@ -451,6 +486,10 @@ def runner_backup(database, stage, meta, data, batch, basis, preview, attestatio
     require(re.fullmatch("[0-9a-f]{40}", request["workflow"]))
     require(proof["workflow_sha"] == request["workflow"])
     fresh_backup(proof, database)
+    seal = seal_backup(stage, attestation)
+    if not preflight:
+        require(hmac.compare_digest(seal, os.environ.get("REPORTS_RUNNER_SEAL", "")))
+        return proof
     for name in ("warehouse.sqlite", "restore.sqlite"):
         path = folder / name
         require(
@@ -474,7 +513,8 @@ def runner_backup(database, stage, meta, data, batch, basis, preview, attestatio
             require(snapshot(saved, meta, batch) == basis)
             require(fingerprint([meta, plan(saved, meta, data), basis]) == preview)
         require(path.stat().st_ctime_ns == info.st_ctime_ns)
-    return proof
+    require(seal == seal_backup(stage, attestation))
+    return seal
 
 
 def run(
@@ -585,6 +625,21 @@ def run(
             records=[{k: v for k, v in i.items() if k != "payload"} for i in items],
         )
         if not write:
+            precheck = os.environ.get("REPORTS_RUNNER_PREFLIGHT")
+            if precheck is not None:
+                require(action == "preview" and receipt["valid"])
+                db.commit()
+                receipt["runner_seal"] = runner_backup(
+                    database,
+                    stage,
+                    meta,
+                    data,
+                    batch,
+                    basis,
+                    receipt["preview"],
+                    precheck,
+                    True,
+                )
             return receipt
         require(receipt["valid"] and preview == receipt["preview"])
         receipt["created"] = datetime.now(timezone.utc).isoformat()
@@ -620,6 +675,11 @@ def run(
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
         if attestation is not None:
             fresh_backup(receipt["runner_backup"], database)
+            require(
+                hmac.compare_digest(
+                    seal_backup(stage, attestation), os.environ["REPORTS_RUNNER_SEAL"]
+                )
+            )
             require(db.execute("PRAGMA journal_mode").fetchone()[0] == "delete")
             require(fingerprint([meta, plan(db, meta, data), basis]) == preview)
         require(basis == snapshot(db, meta, batch))
