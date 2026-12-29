@@ -289,3 +289,75 @@ def test_scope_precedes_history_projection(staged):
     with sqlite3.connect(db) as conn:
         conn.execute("UPDATE history_evidence SET payload='malformed' WHERE visible=1")
     assert charger_transactions(db, source_id="another", charger_id="cp") is None
+
+
+def test_interface_handover(staged):
+    from datetime import datetime, timezone
+
+    db, stage, meta = staged
+
+    def native(offset, delta):
+        row = dict(
+            BASE,
+            startTime=BASE["startTime"] + offset,
+            stopTime=BASE["stopTime"] + offset,
+            meterStop=40 + delta,
+        )
+        for edge in ("start", "stop"):
+            row[edge + "SoC"] = row.pop(edge + "Soc")
+            row[edge + "TimeStr"] = datetime.fromtimestamp(
+                row[edge + "Time"], timezone.utc
+            ).isoformat()
+        return row
+
+    rows = [native(200 * i, 0 if i >= 243 else 2) for i in range(288)]
+    data = json.dumps(dict(code=0, data=rows, message="ok")).encode()
+    sha = digest(data)
+    meta.update(format="interface-json", sources=["src", "prior"], sha256=sha)
+    for suffix, body in [
+        (".json", json.dumps(meta).encode()),
+        (".interface.json", data),
+    ]:
+        path = stage / (sha + suffix)
+        path.write_bytes(body)
+        path.chmod(0o600)
+    with sqlite3.connect(db) as conn:
+        for i in range(213):
+            tx = record(native(200 * i + 1, 2), meta)
+            tx.update(id=i, state="completed")
+            conn.execute(
+                "INSERT INTO collector_latest VALUES (?,'transaction',?,?,?)",
+                ("prior" if i % 2 else "src", str(i), i, json.dumps(tx)),
+            )
+        late = dict(record(rows[213].copy(), meta), id=500, state="completed")
+        conn.execute(
+            "INSERT INTO collector_latest VALUES ('prior','transaction','other',500,?)",
+            (json.dumps(dict(late, charger_id="other")),),
+        )
+    args = (db, stage, "src", "cp", sha)
+    with pytest.raises(ValueError):
+        run(*args)
+    Path(str(db) + ".lineage.json").write_text(
+        json.dumps([dict(charger="cp", sources=meta["sources"])])
+    )
+    result = run(*args)
+    assert result["counts"] == dict(matched=213, new=30, held=45)
+    assert result["new_energy_wh"] == 60
+    run(*args, "import", result["preview"])
+
+    def imported():
+        return [
+            t
+            for t in charger_transactions(db, source_id="src", charger_id="cp")[0]
+            if t["state"] == "historical"
+        ]
+
+    assert len(imported()) == 30
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO collector_latest VALUES ('prior','transaction','late',501,?)",
+            (json.dumps(late),),
+        )
+    assert len(imported()) == 29
+    with pytest.raises(ValueError):
+        record(dict(rows[0], startTimeStr=rows[1]["startTimeStr"]), meta)

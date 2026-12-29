@@ -82,6 +82,22 @@ def timestamp(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat()
 
 
+def records(data, meta):
+    if meta.get("format", "tar") == "tar":
+        yield from members(data)
+        return
+    require(meta["format"] == "interface-json")
+    envelope = json.loads(data, object_pairs_hook=unique)
+    require(type(envelope["code"]) is int and envelope["code"] in (0, 200))
+    require(isinstance(envelope["message"], str))
+    rows = envelope["data"]
+    require(isinstance(rows, list) and 0 < len(rows) <= 2048)
+    for i, row in enumerate(rows):
+        body = json.dumps(row, sort_keys=True, allow_nan=False).encode()
+        require(len(body) <= 262144)
+        yield digest(f"data/{i}".encode()), digest(body), "json", body
+
+
 def record(raw, meta):
     require(isinstance(raw, dict))
     for key in (
@@ -96,6 +112,16 @@ def record(raw, meta):
             "source_id" if key in ("source_id", "sourceId") else "charge_point_id"
         ]
         require(raw.get(key, expected) == expected)
+    if meta.get("format") == "interface-json":
+        for edge in ("start", "stop"):
+            iso = raw.get(edge + "TimeStr")
+            seconds = raw.get(edge + "Time")
+            require(isinstance(iso, str) and type(seconds) is int)
+            require(abs(epoch(iso) - seconds) <= 1)
+            require(edge + "SoC" in raw and edge + "Soc" not in raw)
+            raw[edge + "Soc"] = raw[edge + "SoC"]
+        require(type(raw.get("reason")) in (str, int))
+        raw["reason"] = str(raw["reason"])
     fields = (
         "connectorId",
         "startTime",
@@ -149,7 +175,7 @@ def relation(tx, live):
         require(a <= b)
     except (KeyError, ValueError, TypeError, OverflowError):
         return "ambiguous"
-    if (a, b) == (start, stop):
+    if abs(a - start) <= 1 and abs(b - stop) <= 1:
         if all(
             live.get(k) == tx[k]
             for k in ("connector_id", "meter_start_wh", "meter_stop_wh")
@@ -189,8 +215,8 @@ class Intervals:
             if connector not in self.index:
                 continue
             starts, ends, rows = self.index[connector]
-            left = bisect_left(ends, epoch(tx["started_at"]))
-            right = bisect_right(starts, epoch(tx["stopped_at"]))
+            left = bisect_left(ends, epoch(tx["started_at"]) - 1)
+            right = bisect_right(starts, epoch(tx["stopped_at"]) + 1)
             for i in range(left, right):
                 other = rows[i][2]
                 status = relation(tx, other)
@@ -215,14 +241,40 @@ def producer_rows(db, tables, source, cp):
             break
 
 
+def lineage(db, source, cp):
+    from .charger_lineage import _load
+
+    path = db.execute("PRAGMA database_list").fetchone()[2]
+    if not path:
+        return (source,)
+    links = _load(path)
+    for (current, charger), sources in links.items():
+        if cp == charger and source in sources:
+            require(current == source)
+            return sources
+    return (source,)
+
+
 def projection(db, tables, scope):
     """Call inside a reader transaction. Cache only for this projection."""
     indexes = {}
+    memberships = {}
 
     def visible(source, cp, payload):
         if (source, cp) not in indexes:
-            indexes[source, cp] = Intervals(producer_rows(db, tables, source, cp))
-        return int(not any(indexes[source, cp].overlaps(json.loads(payload))))
+            try:
+                memberships[source, cp] = list(lineage(db, source, cp))
+            except (ValueError, OSError):
+                return 0
+            indexes[source, cp] = Intervals(
+                tx
+                for member in memberships[source, cp]
+                for tx in producer_rows(db, tables, member, cp)
+            )
+        tx = json.loads(payload)
+        if tx.get("history_sources", [source]) != memberships[source, cp]:
+            return 0
+        return int(not any(indexes[source, cp].overlaps(tx)))
 
     db.create_function("history_visible", 3, visible)
     # CASE evaluates lazily. Never load producer data for an excluded pair.
@@ -245,25 +297,40 @@ def plan(db, meta, data):
             (source, cp),
         ).fetchone()
     )
-    live = list(producer_rows(db, tables, source, cp))
+    sources = lineage(db, source, cp)
+    if meta.get("format") == "interface-json" or len(sources) > 1:
+        require(meta.get("sources") == list(sources))
+        for member in sources:
+            require(
+                db.execute(
+                    """SELECT 1 FROM collector_latest WHERE source_id=?
+                AND kind IN ('connector','transaction') AND json_extract(payload,'$.charger_id')=? LIMIT 1""",
+                    (member, cp),
+                ).fetchone()
+            )
+    live = [tx for member in sources for tx in producer_rows(db, tables, member, cp)]
     old = []
     if "history_evidence" in tables:
         old = [
             json.loads(p)
+            for member in sources
             for (p,) in db.execute(
                 "SELECT payload FROM history_evidence WHERE source_id=? AND charger_id=? AND visible=1",
-                (source, cp),
+                (member, cp),
             )
         ]
     result = []
-    for member, sha, ext, body in members(data):
+    for member, sha, ext, body in records(data, meta):
         item = dict(member=member, digest=sha, format=ext, disposition="invalid")
         result.append(item)
         try:
             tx = record(json.loads(body, object_pairs_hook=unique), meta)
         except (ValueError, RecursionError):
             continue
-        item.update(payload=tx, zero_energy=not tx["energy_wh"])
+        tx["history_sources"] = list(sources)
+        item.update(
+            payload=tx, zero_energy=not tx["energy_wh"], energy_wh=tx["energy_wh"]
+        )
     valid = [r for r in result if "payload" in r]
     counts = Counter(
         r["payload"]["historical_provenance"]["transactionId"] for r in valid
@@ -332,7 +399,8 @@ def run(
         and type(meta["soc_unknown"]) is int
         and meta["soc_unknown"] in (-1, 255)
     )
-    data = private(stage / (sha256 + ".tar"), LIMIT)
+    suffix = ".interface.json" if meta.get("format") == "interface-json" else ".tar"
+    data = private(stage / (sha256 + suffix), LIMIT)
     require(digest(data) == sha256)
     batch = fingerprint([source_id, charge_point_id, sha256])
     write = action in ("import", "rollback")
@@ -382,6 +450,10 @@ def run(
             source_id=source_id,
             charge_point_id=charge_point_id,
             preview=fingerprint([meta, items]),
+            new_energy_wh=sum(
+                i["energy_wh"] for i in items if i["disposition"] == "new"
+            ),
+            counts=dict(Counter(i["disposition"] for i in items)),
             valid=all("payload" in i for i in items),
             records=[{k: v for k, v in i.items() if k != "payload"} for i in items],
         )

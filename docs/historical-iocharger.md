@@ -52,3 +52,33 @@ appear in paginated dashboard transactions and both bulk charger CSV profiles.
 Overlapping authoritative evidence suppresses the historical projection on
 read. Numeric transaction details, summary/v1 and live totals remain unchanged.
 Review query cost on a representative synthetic collector before deployment.
+
+## Private interface export and controlled recovery
+
+For a JSON download preserve the original bytes in DIGEST.interface.json.
+Add "format" set to "interface-json" and "sources" set to the ordered
+list of source IDs to DIGEST.json. The first must equal source_id. The
+entire list must match the exact charger handover in COPY.lineage.json.
+Never create a handover from the archive itself. For a standalone pair use
+only the canonical source. The envelope requires integer code 0 or 200,
+string message, and a data array. Use startSoC and stopSoC. Both TimeStr
+values must include an ISO offset and agree with epoch seconds within one
+second. No date repair. Matching uses both endpoint tolerances of one second
+and exact Wh registers on the same connector. The digest covers all fields
+even though sensitive fields are discarded. Zero energy remains evidence only.
+
+1. Have an authorized custodian transfer directly between private environments
+   over an existing authenticated channel. Exchange only the opaque acquisition
+   receipt, byte count and SHA-256 separately. Verify both ends before staging.
+   Do not print or forward customer content, passwords or tokens.
+2. On an isolated SQLite backup plus its verified lineage sidecar, run validate
+   and preview. Compare counts, new_energy_wh and digest to the acquisition
+   reconciliation. Stop on unexpected results, ambiguity or missing lineage.
+3. Require review of the exact green commit, explicit release coordination and
+   a restore-tested backup before any live action. Freeze lineage changes.
+   Re-preview against the intended database. Abort if the plan changes.
+4. Apply once using the reviewed preview token. Verify both scoped charger CSV
+   profiles, zero-energy exclusion, totals, unchanged producer rows and cursors.
+   On mismatch use rollback with the original token before reverting the app.
+   Recheck CSV and authoritative rows. Keep the receipt and backup private.
+   Never restore over newer replicated evidence without separate reconciliation.
