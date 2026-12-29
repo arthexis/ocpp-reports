@@ -310,7 +310,7 @@ def test_interface_handover(staged):
             ).isoformat()
         return row
 
-    rows = [native(200 * i, 0 if i >= 243 else 2) for i in range(288)]
+    rows = [native(50 if i == 1 else 200 * i, 0 if i >= 243 else 2) for i in range(288)]
     data = json.dumps(dict(code=0, data=rows, message="ok")).encode()
     sha = digest(data)
     meta.update(format="interface-json", sources=["src", "prior"], sha256=sha)
@@ -323,7 +323,7 @@ def test_interface_handover(staged):
         path.chmod(0o600)
     with sqlite3.connect(db) as conn:
         for i in range(213):
-            tx = record(native(200 * i + 1, 2), meta)
+            tx = record(native(51 if i == 1 else 200 * i + 1, 2), meta)
             tx.update(id=i, state="completed")
             conn.execute(
                 "INSERT INTO collector_latest VALUES (?,'transaction',?,?,?)",
@@ -342,6 +342,7 @@ def test_interface_handover(staged):
     )
     result = run(*args)
     assert result["counts"] == dict(matched=213, new=30, held=45)
+    assert sum(r.get("additional_overlap", False) for r in result["records"]) == 2
     assert result["new_energy_wh"] == 60
     run(*args, "import", result["preview"])
 

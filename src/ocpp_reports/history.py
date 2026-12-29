@@ -362,7 +362,13 @@ def plan(db, meta, data):
         tid = tx["historical_provenance"]["transactionId"]
         item["unresolved_id"] = tid <= 0 or counts[tid] > 1
         hits = [status for _, status in authoritative.overlaps(tx)]
-        if any(other["id"] != key for other, _ in incoming.overlaps(tx)):
+        overlaps = any(other["id"] != key for other, _ in incoming.overlaps(tx))
+        # A weaker time-only overlap cannot undo a unique corroborated match.
+        # Keep the warning, and never promote an overlapped interval to new.
+        if hits.count("matched") == 1 and "conflict" not in hits:
+            status = "matched"
+            item["additional_overlap"] = overlaps or len(hits) > 1
+        elif overlaps:
             status = "ambiguous"
         elif hits:
             status = hits[0] if len(hits) == 1 else "ambiguous"
