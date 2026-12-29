@@ -411,8 +411,8 @@ def snapshot(db, meta, batch):
     return state.hexdigest()
 
 
-ABB_ROOT = Path("/home/ubuntu/.local/state/abb-reports-history")
-ABB_DATABASE = Path("/var/lib/ocpp-reports/warehouse.sqlite")
+RUNNER_STATE = Path.home() / ".local/state"
+RUNNER_DATABASE = Path("/var/lib/ocpp-reports/warehouse.sqlite")
 
 
 def fresh_backup(proof, database):
@@ -423,19 +423,20 @@ def fresh_backup(proof, database):
     )
 
 
-def abb_backup(database, stage, meta, data, batch, basis, preview, attestation):
-    """Only the admitted ABB runner supplies this private import environment."""
+def runner_backup(database, stage, meta, data, batch, basis, preview, attestation):
+    """Only the admitted maintenance runner supplies this private import environment."""
     import re
 
-    require(database == ABB_DATABASE == database.resolve())
-    require(stage == ABB_ROOT / "stage" == stage.resolve())
+    require(database == RUNNER_DATABASE == database.resolve())
+    root = stage.parent
+    require(root.parent == RUNNER_STATE and stage == root / "stage" == stage.resolve())
     require(meta.get("format") == FORMAT and meta.get("attested") is True)
     request = json.loads(attestation, object_pairs_hook=unique)
     key = request["run"]
     require(re.fullmatch(r"[1-9][0-9]{0,18}-[1-9][0-9]{0,8}", key))
     require(request["preview"] == preview)
-    folder = ABB_ROOT / key
-    for path in (ABB_ROOT, folder):
+    folder = root / key
+    for path in (root, folder):
         info = path.lstat()
         require(
             stat.S_ISDIR(info.st_mode)
@@ -589,9 +590,9 @@ def run(
         receipt["created"] = datetime.now(timezone.utc).isoformat()
         # Release the reader before copying. Revalidate this plan under the writer lock.
         db.commit()
-        attestation = os.environ.get("REPORTS_ABB_BACKUP")
+        attestation = os.environ.get("REPORTS_RUNNER_BACKUP")
         if attestation is not None:
-            receipt["abb_backup"] = abb_backup(
+            receipt["runner_backup"] = runner_backup(
                 database, stage, meta, data, batch, basis, preview, attestation
             )
         else:
@@ -618,7 +619,7 @@ def run(
         deadline = time.monotonic() + 2
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
         if attestation is not None:
-            fresh_backup(receipt["abb_backup"], database)
+            fresh_backup(receipt["runner_backup"], database)
             require(db.execute("PRAGMA journal_mode").fetchone()[0] == "delete")
             require(fingerprint([meta, plan(db, meta, data), basis]) == preview)
         require(basis == snapshot(db, meta, batch))
