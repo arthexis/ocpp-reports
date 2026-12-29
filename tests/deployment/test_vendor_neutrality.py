@@ -37,8 +37,8 @@ def test_generic_vendor_layout_and_removed_brand_aliases():
               "summary": {"transactions": 0, "known_energy_wh": 0,
                           "missing_energy_transactions": 0, "completeness": "complete"},
               "transactions": []}
-    assert "LOCACION" in render(report, "csv", profile="vendor")
-    assert "LOCACION" in render(report, "vendor-csv")
+    assert "UBICACIÓN" in render(report, "csv", profile="vendor")
+    assert "UBICACIÓN" in render(report, "vendor-csv")
     with pytest.raises(ValueError, match="vendor"):
         render(report, "csv", profile="au" + "di")
 

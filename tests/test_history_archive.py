@@ -354,6 +354,26 @@ def test_interface_handover(staged):
         ]
 
     assert len(imported()) == 30
+
+    # Synthetic San Pedro handover: both dashboard profiles export 213 + 30.
+    import csv
+
+    from fastapi.testclient import TestClient
+
+    from ocpp_reports.web import create_app
+
+    for profile, scope in (("vendor", ("src", "prior")), ("vendor-csv", None)):
+        client = TestClient(create_app(db, allowed_source_ids=scope, csv_profile=profile))
+        response = client.get("/chargers/src/cp/report.csv")
+        assert response.status_code == 200
+        header, *sessions = csv.reader(io.StringIO(response.text))
+        assert header[0] == "UBICACIÓN" and header[-1] == "RFID"
+        assert len(sessions) == 243
+        recovered = [r for r in sessions if "IOCharger historical" in r[0]]
+        assert len(recovered) == 30
+        assert sum(int(r[6]) for r in recovered) == 60
+        assert sum(int(r[6]) for r in sessions) == 486
+
     with sqlite3.connect(db) as conn:
         conn.execute(
             "INSERT INTO collector_latest VALUES ('prior','transaction','late',501,?)",
