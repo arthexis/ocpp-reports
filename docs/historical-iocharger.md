@@ -82,3 +82,34 @@ even though sensitive fields are discarded. Zero energy remains evidence only.
    On mismatch use rollback with the original token before reverting the app.
    Recheck CSV and authoritative rows. Keep the receipt and backup private.
    Never restore over newer replicated evidence without separate reconciliation.
+
+## Minimized interface handoff
+
+Run history_sanitize.stage_copy on the acquisition host under the owner
+account with the protected source path, a fresh 0700 directory, independently
+verified original SHA-256, canonical source and charger. It exclusively creates
+a 0600 DIGEST.sanitized.json. Each raw_sha256 covers the original UTF-8 object
+bytes, including internal whitespace. The output contains integer scalar
+fields, normalized offset timestamps and sample counts only. Do not transfer
+the original, any filenames from the device or secrets.
+
+Use an authenticated private file channel limited to that single derivative
+and a dedicated staging directory. Stop if unavailable. Compare the returned
+receipt against an independent acquisition record and the destination digest.
+Use the receipt fields format (interface-json-sanitized), transformation
+(io-scalar-v1), original_sha256, sha256 (derivative), count plus the usual
+acquisition_id, source_id, charge_point_id, sources, time, meter and soc_unknown
+fields in the private manifest. Only the authorized custodian may set attested
+to true after verifying both digests and the transformation. This is a trusted
+operator attestation, not a signature. The CLI takes the derivative digest.
+
+Plan for at least one full database copy per attempt plus WAL growth and
+safety margin. Benchmark on an isolated full-size replica before release.
+Check journal mode, disk space, backup duration, WAL growth, restore integrity,
+writer latency and a concurrent commit during copying. The online backup and
+quick_check run outside BEGIN IMMEDIATE. A changed SQLite data_version on
+the same connection or changed lineage aborts the write. Preserve failed
+attempt backups privately and review before retrying. If writers are continuous,
+schedule a coordinated quiet window. Do not stop replication automatically.
+Lock acquisition waits up to 500 ms. A two-second cooperative SQL and row
+budget applies to insertion, excluding kernel I/O stalls and final fsync.

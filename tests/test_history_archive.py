@@ -361,3 +361,66 @@ def test_interface_handover(staged):
     assert len(imported()) == 29
     with pytest.raises(ValueError):
         record(dict(rows[0], startTimeStr=rows[1]["startTimeStr"]), meta)
+
+
+def test_sanitized_import(staged):
+    from ocpp_reports.history_sanitize import derive, verify
+
+    db, stage, meta = staged
+    row = dict(
+        BASE,
+        reason=1,
+        startTimeStr="2023-11-14T22:13:20Z",
+        stopTimeStr="2023-11-14T22:15:00Z",
+        private_note="discard-me",
+        MeterValues=[{"private_note": "discard-me"}],
+    )
+    for edge in ("start", "stop"):
+        row[edge + "SoC"] = row.pop(edge + "Soc")
+    data = json.dumps(dict(code=0, message="discard-me", data=[row])).encode()
+    clean = derive(data, digest(data), "src", "cp")
+    assert b"discard-me" not in clean and b"MeterValues" not in clean
+    manifest = json.loads(clean)
+    rows = manifest.pop("data")
+    assert rows[0]["raw_sha256"] == digest(json.dumps(row).encode())
+    meta.update(manifest, attested=True, sources=["src"], sha256=digest(clean))
+    with pytest.raises(ValueError):
+        verify(clean, dict(meta, attested=False))
+    for suffix, body in [
+        (".sanitized.json", clean),
+        (".json", json.dumps(meta).encode()),
+    ]:
+        path = stage / (digest(clean) + suffix)
+        path.write_bytes(body)
+        path.chmod(0o600)
+    args = (db, stage, "src", "cp", digest(clean))
+    result = run(*args)
+    assert result["counts"] == {"new": 1}
+    receipt = run(*args, "import", result["preview"])
+    assert receipt["derivation"]["original_sha256"] == digest(data)
+
+
+def test_concurrent_writer_during_backup(staged, monkeypatch):
+    db, stage, meta = staged
+    args = (db, stage, "src", "cp", meta["sha256"])
+    preview = run(*args)["preview"]
+    connect = sqlite3.connect
+
+    class Writer(sqlite3.Connection):
+        def backup(self, *a, **kw):
+            with connect(db, timeout=0) as conn:
+                conn.execute("CREATE TABLE synthetic_commit(i)")
+            return super().backup(*a, **kw)
+
+    monkeypatch.setattr(
+        sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Writer, **kw)
+    )
+    with pytest.raises(ValueError):
+        run(*args, "import", preview)
+    with connect(db) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='synthetic_commit'"
+        ).fetchone()
+        assert not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='history_evidence'"
+        ).fetchone()

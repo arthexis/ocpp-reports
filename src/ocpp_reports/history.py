@@ -1,6 +1,8 @@
 """Private, acquisition-bound IOCharger evidence. Never enters replication."""
 
 import gzip
+import time
+from .history_sanitize import FORMAT, verify
 import hashlib
 import hmac
 import io
@@ -86,6 +88,15 @@ def records(data, meta):
     if meta.get("format", "tar") == "tar":
         yield from members(data)
         return
+    if meta["format"] == FORMAT:
+        for i, row in enumerate(verify(data, meta)):
+            yield (
+                digest(f"data/{i}".encode()),
+                row["raw_sha256"],
+                FORMAT,
+                json.dumps(row).encode(),
+            )
+        return
     require(meta["format"] == "interface-json")
     envelope = json.loads(data, object_pairs_hook=unique)
     require(type(envelope["code"]) is int and envelope["code"] in (0, 200))
@@ -112,7 +123,7 @@ def record(raw, meta):
             "source_id" if key in ("source_id", "sourceId") else "charge_point_id"
         ]
         require(raw.get(key, expected) == expected)
-    if meta.get("format") == "interface-json":
+    if meta.get("format") in ("interface-json", FORMAT):
         for edge in ("start", "stop"):
             iso = raw.get(edge + "TimeStr")
             seconds = raw.get(edge + "Time")
@@ -138,7 +149,8 @@ def record(raw, meta):
     c, a, b, m, n, x, y, tx, _, _ = (raw[k] for k in fields)
     require(0 < c <= 255 and a <= b and 0 <= m <= n and (a < b or m == n))
     require(
-        isinstance(raw.get("MeterValues"), list) and isinstance(raw.get("reason"), str)
+        (meta.get("format") == FORMAT or isinstance(raw.get("MeterValues"), list))
+        and isinstance(raw.get("reason"), str)
     )
     require(all(0 <= v <= 100 or v == meta["soc_unknown"] for v in (x, y)))
     key = fingerprint([meta["source_id"], meta["charge_point_id"], c, a, b, m, n])
@@ -298,7 +310,7 @@ def plan(db, meta, data):
         ).fetchone()
     )
     sources = lineage(db, source, cp)
-    if meta.get("format") == "interface-json" or len(sources) > 1:
+    if meta.get("format") in ("interface-json", FORMAT) or len(sources) > 1:
         require(meta.get("sources") == list(sources))
         for member in sources:
             require(
@@ -327,6 +339,12 @@ def plan(db, meta, data):
             tx = record(json.loads(body, object_pairs_hook=unique), meta)
         except (ValueError, RecursionError):
             continue
+        if ext == FORMAT:
+            tx["historical_provenance"].update(
+                raw_sha256=sha,
+                sample_count=json.loads(body)["sample_count"],
+                original_sha256=meta["original_sha256"],
+            )
         tx["history_sources"] = list(sources)
         item.update(
             payload=tx, zero_energy=not tx["energy_wh"], energy_wh=tx["energy_wh"]
@@ -399,7 +417,13 @@ def run(
         and type(meta["soc_unknown"]) is int
         and meta["soc_unknown"] in (-1, 255)
     )
-    suffix = ".interface.json" if meta.get("format") == "interface-json" else ".tar"
+    suffix = (
+        ".interface.json"
+        if meta.get("format") in ("interface-json", FORMAT)
+        else ".tar"
+    )
+    if meta.get("format") == FORMAT:
+        suffix = ".sanitized.json"
     data = private(stage / (sha256 + suffix), LIMIT)
     require(digest(data) == sha256)
     batch = fingerprint([source_id, charge_point_id, sha256])
@@ -411,7 +435,9 @@ def run(
         ) as db,
         db,
     ):
-        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        db.execute("PRAGMA busy_timeout=500")
+        db.execute("BEGIN IMMEDIATE" if action == "rollback" else "BEGIN")
+        version = db.execute("PRAGMA data_version").fetchone()
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='history_receipts'"
         ).fetchone():
@@ -461,15 +487,34 @@ def run(
             return receipt
         require(receipt["valid"] and preview == receipt["preview"])
         receipt["created"] = datetime.now(timezone.utc).isoformat()
+        # Release the reader before copying. A concurrent commit invalidates
+        # this attempt, including commits unrelated to this charger.
+        db.commit()
         backup = stage / (batch + "-" + os.urandom(8).hex() + ".sqlite")
         os.close(os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         with (
             closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as src,
             closing(sqlite3.connect(backup)) as dest,
         ):
-            src.backup(dest)
+            stop = time.monotonic() + 300
+            src.backup(
+                dest, pages=256, progress=lambda *_: require(time.monotonic() < stop)
+            )
             require(dest.execute("PRAGMA quick_check").fetchall() == [("ok",)])
         receipt["backup"] = backup.name
+        if meta.get("format") == FORMAT:
+            receipt["derivation"] = {
+                k: meta[k]
+                for k in ("original_sha256", "count", "transformation", "format")
+            }
+        db.execute("BEGIN IMMEDIATE")
+        deadline = time.monotonic() + 2
+        db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+        require(version == db.execute("PRAGMA data_version").fetchone())
+        require(
+            items[0]["payload"]["history_sources"]
+            == list(lineage(db, source_id, charge_point_id))
+        )
         db.execute(
             "CREATE TABLE IF NOT EXISTS history_receipts(batch TEXT, receipt TEXT)"
         )
@@ -480,6 +525,7 @@ def run(
             "CREATE UNIQUE INDEX IF NOT EXISTS history_visible ON history_evidence(identity) WHERE visible=1"
         )
         for item in items:
+            require(time.monotonic() < deadline)
             tx = item["payload"]
             db.execute(
                 "INSERT INTO history_evidence VALUES (?,?,?,?,?,?,?,?)",
