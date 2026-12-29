@@ -411,6 +411,71 @@ def snapshot(db, meta, batch):
     return state.hexdigest()
 
 
+ABB_ROOT = Path("/home/ubuntu/.local/state/abb-reports-history")
+ABB_DATABASE = Path("/var/lib/ocpp-reports/warehouse.sqlite")
+
+
+def fresh_backup(proof, database):
+    require(0 <= time.time() - proof["verified"] <= 7200)
+    sidecar = database.with_suffix(".sqlite.lineage.json")
+    require(
+        not sidecar.is_symlink() and digest(sidecar.read_bytes()) == proof["lineage"]
+    )
+
+
+def abb_backup(database, stage, meta, data, batch, basis, preview, attestation):
+    """Only the admitted ABB runner supplies this private import environment."""
+    import re
+
+    require(database == ABB_DATABASE == database.resolve())
+    require(stage == ABB_ROOT / "stage" == stage.resolve())
+    require(meta.get("format") == FORMAT and meta.get("attested") is True)
+    request = json.loads(attestation, object_pairs_hook=unique)
+    key = request["run"]
+    require(re.fullmatch(r"[1-9][0-9]{0,18}-[1-9][0-9]{0,8}", key))
+    require(request["preview"] == preview)
+    folder = ABB_ROOT / key
+    for path in (ABB_ROOT, folder):
+        info = path.lstat()
+        require(
+            stat.S_ISDIR(info.st_mode)
+            and info.st_uid == os.geteuid()
+            and not info.st_mode & 0o077
+        )
+    proof = json.loads(
+        private(folder / "verified.json", 4096), object_pairs_hook=unique
+    )
+    require(proof == request["proof"] and proof["backup_run"] == key)
+    require(proof["restored"] is True and proof["offline_delete"] is True)
+    require(re.fullmatch("[0-9a-f]{40}", request["workflow"]))
+    require(proof["workflow_sha"] == request["workflow"])
+    fresh_backup(proof, database)
+    for name in ("warehouse.sqlite", "restore.sqlite"):
+        path = folder / name
+        require(
+            digest(private(folder / (name + ".lineage.json"), 1048576))
+            == proof["lineage"]
+        )
+        info = path.lstat()
+        require(
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == os.geteuid()
+            and info.st_nlink == 1
+        )
+        require(not info.st_mode & 0o077 and info.st_size == proof["size"])
+        with path.open("rb") as stream:
+            require(
+                hashlib.file_digest(stream, "sha256").hexdigest() == proof["sha256"]
+            )
+        with closing(
+            sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+        ) as saved:
+            require(snapshot(saved, meta, batch) == basis)
+            require(fingerprint([meta, plan(saved, meta, data), basis]) == preview)
+        require(path.stat().st_ctime_ns == info.st_ctime_ns)
+    return proof
+
+
 def run(
     database: Path,
     stage: Path,
@@ -524,18 +589,26 @@ def run(
         receipt["created"] = datetime.now(timezone.utc).isoformat()
         # Release the reader before copying. Revalidate this plan under the writer lock.
         db.commit()
-        backup = stage / (batch + "-" + os.urandom(8).hex() + ".sqlite")
-        os.close(os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        with (
-            closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as src,
-            closing(sqlite3.connect(backup)) as dest,
-        ):
-            stop = time.monotonic() + 300
-            src.backup(
-                dest, pages=256, progress=lambda *_: require(time.monotonic() < stop)
+        attestation = os.environ.get("REPORTS_ABB_BACKUP")
+        if attestation is not None:
+            receipt["abb_backup"] = abb_backup(
+                database, stage, meta, data, batch, basis, preview, attestation
             )
-            require(dest.execute("PRAGMA quick_check").fetchall() == [("ok",)])
-        receipt["backup"] = backup.name
+        else:
+            backup = stage / (batch + "-" + os.urandom(8).hex() + ".sqlite")
+            os.close(os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            with (
+                closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as src,
+                closing(sqlite3.connect(backup)) as dest,
+            ):
+                stop = time.monotonic() + 300
+                src.backup(
+                    dest,
+                    pages=256,
+                    progress=lambda *_: require(time.monotonic() < stop),
+                )
+                require(dest.execute("PRAGMA quick_check").fetchall() == [("ok",)])
+            receipt["backup"] = backup.name
         if meta.get("format") == FORMAT:
             receipt["derivation"] = {
                 k: meta[k]
@@ -544,6 +617,10 @@ def run(
         db.execute("BEGIN IMMEDIATE")
         deadline = time.monotonic() + 2
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+        if attestation is not None:
+            fresh_backup(receipt["abb_backup"], database)
+            require(db.execute("PRAGMA journal_mode").fetchone()[0] == "delete")
+            require(fingerprint([meta, plan(db, meta, data), basis]) == preview)
         require(basis == snapshot(db, meta, batch))
         require(preview == fingerprint([meta, items, basis]))
         require(time.monotonic() < deadline)
