@@ -439,3 +439,58 @@ def test_concurrent_writer_during_backup(staged, monkeypatch, relevant):
             ).fetchone()
         else:
             assert not conn.execute("SELECT 1 FROM history_evidence").fetchone()
+
+
+@pytest.mark.parametrize("relevant", [True, False])
+def test_pinned_backup_keeps_writer_and_revalidates(staged, monkeypatch, relevant):
+    db, stage, meta = staged
+    writer = sqlite3.connect(db, timeout=0)
+    assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    writer.execute("CREATE TABLE padding(x)")
+    writer.execute("INSERT INTO padding VALUES(zeroblob(3145728))")
+    writer.commit()
+    args = (db, stage, "src", "cp", meta["sha256"])
+    preview = run(*args)["preview"]
+    connect = sqlite3.connect
+    commits = []
+
+    class Source(sqlite3.Connection):
+        def backup(self, *a, **kw):
+            callback = kw["progress"]
+
+            def progress(status, left, total):
+                if left:
+                    writer.execute(
+                        "INSERT INTO collector_latest VALUES (?,'transaction',?,?,?)",
+                        (
+                            "src" if relevant else "different",
+                            str(left),
+                            left,
+                            json.dumps(dict(record(BASE, meta), id=left)),
+                        ),
+                    )
+                    writer.commit()
+                    commits.append(left)
+                callback(status, left, total)
+
+            kw["progress"] = progress
+            return super().backup(*a, **kw)
+
+    monkeypatch.setattr(
+        sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Source, **kw)
+    )
+    try:
+        if relevant:
+            with pytest.raises(ValueError):
+                run(*args, "import", preview)
+        else:
+            receipt = run(*args, "import", preview)
+            assert receipt["backup_snapshot"]["pinned_wal"]
+        assert len(commits) >= 2
+        with connect(next(stage.glob("*.sqlite"))) as restored:
+            assert restored.execute(
+                "SELECT count(*) FROM collector_latest"
+            ).fetchone() == (1,)
+        assert writer.execute("pragma wal_checkpoint(truncate)").fetchone()[0] == 0
+    finally:
+        writer.close()

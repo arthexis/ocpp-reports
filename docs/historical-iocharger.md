@@ -113,3 +113,11 @@ attempt backups privately and review before retrying. If writers are continuous,
 schedule a coordinated quiet window. Do not stop replication automatically.
 Lock acquisition waits up to 500 ms. A two-second cooperative SQL and row
 budget applies to insertion, excluding kernel I/O stalls and final fsync.
+
+The importer's own backup fixes a read snapshot only when WAL is already
+active. It releases the reader before checking the copy and revalidating
+the relevant evidence. The private receipt includes page count and peak WAL
+bytes. The copy stops on a 512 MiB WAL ceiling, insufficient free space,
+page regression or the existing five-minute limit. Offline rollback-journal
+databases retain unpinned copying. No journal mode is changed. A continuously
+written rollback-journal database requires a separate recovery plan.

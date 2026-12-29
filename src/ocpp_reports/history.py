@@ -9,6 +9,7 @@ import io
 import json
 import os
 import sqlite3
+import shutil
 import stat
 import tarfile
 from bisect import bisect_left, bisect_right
@@ -411,6 +412,49 @@ def snapshot(db, meta, batch):
     return state.hexdigest()
 
 
+def copy_history_backup(src, dest, database, backup):
+    """Bound local backup without retaining a rollback-journal reader."""
+    deadline = time.monotonic() + 300
+    src.execute("PRAGMA query_only=ON")
+    src.execute("BEGIN")
+    src.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+    wal = src.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    if not wal:
+        # Keep existing offline rollback-journal support without pinning writers.
+        src.rollback()
+    page_size = src.execute("PRAGMA page_size").fetchone()[0]
+    pages = src.execute("PRAGMA page_count").fetchone()[0]
+    wal_path = Path(str(database.resolve()) + "-wal")
+    reserve = 128 * 1024**2
+    peak = copied = 0
+
+    def progress(status, left, total):
+        nonlocal peak, copied
+        require(time.monotonic() < deadline)
+        if status not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            require(total >= left and total - left >= copied)
+            if wal:
+                require(total == pages)
+            copied = total - left
+        require(shutil.disk_usage(backup.parent).free > reserve + left * page_size)
+        if wal:
+            peak = max(peak, wal_path.stat().st_size)
+            require(
+                peak <= 512 * 1024**2
+                and shutil.disk_usage(database.parent).free > reserve
+            )
+
+    try:
+        progress(sqlite3.SQLITE_OK, pages, pages)
+        src.backup(
+            dest, pages=max(1, 1048576 // page_size), progress=progress, sleep=0.1
+        )
+    finally:
+        src.rollback()
+    require(dest.execute("PRAGMA quick_check").fetchall() == [("ok",)])
+    return dict(pinned_wal=wal, pages=copied, peak_wal=peak)
+
+
 def run(
     database: Path,
     stage: Path,
@@ -530,11 +574,9 @@ def run(
             closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as src,
             closing(sqlite3.connect(backup)) as dest,
         ):
-            stop = time.monotonic() + 300
-            src.backup(
-                dest, pages=256, progress=lambda *_: require(time.monotonic() < stop)
+            receipt["backup_snapshot"] = copy_history_backup(
+                src, dest, database, backup
             )
-            require(dest.execute("PRAGMA quick_check").fetchall() == [("ok",)])
         receipt["backup"] = backup.name
         if meta.get("format") == FORMAT:
             receipt["derivation"] = {
