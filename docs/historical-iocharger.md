@@ -107,8 +107,8 @@ Plan for at least one full database copy per attempt plus WAL growth and
 safety margin. Benchmark on an isolated full-size replica before release.
 Check journal mode, disk space, backup duration, WAL growth, restore integrity,
 writer latency and a concurrent commit during copying. The online backup and
-quick_check run outside BEGIN IMMEDIATE. A changed SQLite data_version on
-the same connection or changed lineage aborts the write. Preserve failed
+quick_check run outside BEGIN IMMEDIATE. A changed handover, scoped transaction evidence or batch receipt aborts
+the write. Unrelated producer commits can proceed. Roll back by batch only. Preserve failed
 attempt backups privately and review before retrying. If writers are continuous,
 schedule a coordinated quiet window. Do not stop replication automatically.
 Lock acquisition waits up to 500 ms. A two-second cooperative SQL and row

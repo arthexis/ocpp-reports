@@ -377,6 +377,34 @@ def plan(db, meta, data):
     return result
 
 
+def snapshot(db, meta, batch):
+    # Only evidence in this handover and receipts of this batch participate.
+    cp = meta["charge_point_id"]
+    sources = lineage(db, meta["source_id"], cp)
+    tables = {
+        t for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    state = hashlib.sha256()
+    state.update(fingerprint(sources).encode())
+    for member in sources:
+        state.update(fingerprint(member).encode())
+        for tx in producer_rows(db, tables, member, cp):
+            state.update(fingerprint(tx).encode())
+        if "history_evidence" in tables:
+            for row in db.execute(
+                "SELECT * FROM history_evidence WHERE source_id=? AND charger_id=? ORDER BY batch,member",
+                (member, cp),
+            ):
+                state.update(fingerprint(tuple(row)).encode())
+    if "history_receipts" in tables:
+        for (receipt,) in db.execute(
+            "SELECT receipt FROM history_receipts WHERE batch=? ORDER BY rowid",
+            (batch,),
+        ):
+            state.update(digest(receipt.encode()).encode())
+    return state.hexdigest()
+
+
 def run(
     database: Path,
     stage: Path,
@@ -437,7 +465,7 @@ def run(
     ):
         db.execute("PRAGMA busy_timeout=500")
         db.execute("BEGIN IMMEDIATE" if action == "rollback" else "BEGIN")
-        version = db.execute("PRAGMA data_version").fetchone()
+
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='history_receipts'"
         ).fetchone():
@@ -468,6 +496,7 @@ def run(
                     return receipt
         require(action != "rollback")
         items = plan(db, meta, data)
+        basis = snapshot(db, meta, batch)
         receipt = dict(
             batch=batch,
             action=action,
@@ -475,7 +504,7 @@ def run(
             sha256=sha256,
             source_id=source_id,
             charge_point_id=charge_point_id,
-            preview=fingerprint([meta, items]),
+            preview=fingerprint([meta, items, basis]),
             new_energy_wh=sum(
                 i["energy_wh"] for i in items if i["disposition"] == "new"
             ),
@@ -487,8 +516,7 @@ def run(
             return receipt
         require(receipt["valid"] and preview == receipt["preview"])
         receipt["created"] = datetime.now(timezone.utc).isoformat()
-        # Release the reader before copying. A concurrent commit invalidates
-        # this attempt, including commits unrelated to this charger.
+        # Release the reader before copying. Revalidate this plan under the writer lock.
         db.commit()
         backup = stage / (batch + "-" + os.urandom(8).hex() + ".sqlite")
         os.close(os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
@@ -510,7 +538,9 @@ def run(
         db.execute("BEGIN IMMEDIATE")
         deadline = time.monotonic() + 2
         db.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
-        require(version == db.execute("PRAGMA data_version").fetchone())
+        require(basis == snapshot(db, meta, batch))
+        require(preview == fingerprint([meta, items, basis]))
+        require(time.monotonic() < deadline)
         require(
             items[0]["payload"]["history_sources"]
             == list(lineage(db, source_id, charge_point_id))

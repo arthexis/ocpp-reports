@@ -400,7 +400,8 @@ def test_sanitized_import(staged):
     assert receipt["derivation"]["original_sha256"] == digest(data)
 
 
-def test_concurrent_writer_during_backup(staged, monkeypatch):
+@pytest.mark.parametrize("relevant", [True, False])
+def test_concurrent_writer_during_backup(staged, monkeypatch, relevant):
     db, stage, meta = staged
     args = (db, stage, "src", "cp", meta["sha256"])
     preview = run(*args)["preview"]
@@ -410,17 +411,30 @@ def test_concurrent_writer_during_backup(staged, monkeypatch):
         def backup(self, *a, **kw):
             with connect(db, timeout=0) as conn:
                 conn.execute("CREATE TABLE synthetic_commit(i)")
+                tx = dict(record(BASE, meta), id=90)
+                conn.execute(
+                    "INSERT INTO collector_latest VALUES (?,'transaction','changed',2,?)",
+                    ("src" if relevant else "unrelated", json.dumps(tx)),
+                )
             return super().backup(*a, **kw)
 
     monkeypatch.setattr(
         sqlite3, "connect", lambda *a, **kw: connect(*a, factory=Writer, **kw)
     )
-    with pytest.raises(ValueError):
+    if relevant:
+        with pytest.raises(ValueError):
+            run(*args, "import", preview)
+    else:
         run(*args, "import", preview)
+        run(*args, "rollback", preview)
     with connect(db) as conn:
+        assert conn.execute("SELECT 1 FROM synthetic_commit").fetchone() is None
         assert conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='synthetic_commit'"
+            "SELECT 1 FROM collector_latest WHERE record_key='changed'"
         ).fetchone()
-        assert not conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='history_evidence'"
-        ).fetchone()
+        if relevant:
+            assert not conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='history_evidence'"
+            ).fetchone()
+        else:
+            assert not conn.execute("SELECT 1 FROM history_evidence").fetchone()
