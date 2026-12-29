@@ -364,7 +364,7 @@ def test_interface_handover(staged):
         record(dict(rows[0], startTimeStr=rows[1]["startTimeStr"]), meta)
 
 
-def test_sanitized_import(staged):
+def sanitized(staged):
     from ocpp_reports.history_sanitize import derive, verify
 
     db, stage, meta = staged
@@ -395,10 +395,15 @@ def test_sanitized_import(staged):
         path.write_bytes(body)
         path.chmod(0o600)
     args = (db, stage, "src", "cp", digest(clean))
+    return args, digest(data)
+
+
+def test_sanitized_import(staged):
+    args, original = sanitized(staged)
     result = run(*args)
     assert result["counts"] == {"new": 1}
     receipt = run(*args, "import", result["preview"])
-    assert receipt["derivation"]["original_sha256"] == digest(data)
+    assert receipt["derivation"]["original_sha256"] == original
 
 
 @pytest.mark.parametrize("relevant", [True, False])
@@ -439,3 +444,112 @@ def test_concurrent_writer_during_backup(staged, monkeypatch, relevant):
             ).fetchone()
         else:
             assert not conn.execute("SELECT 1 FROM history_evidence").fetchone()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "ok",
+        "restore",
+        "warehouse",
+        "lineage",
+        "expired",
+        "workflow",
+        "ref",
+        "substitution",
+        "missing",
+        "scope",
+        "race",
+    ],
+)
+def test_abb_proof(staged, monkeypatch, fault):
+    import time
+    import ocpp_reports.history as history
+
+    args, _ = sanitized(staged)
+    db, stage, *_ = args
+    stage = stage.rename(stage.parent / "stage")
+    args = (db, stage, *args[2:])
+    monkeypatch.setattr(history, "ABB_ROOT", stage.parent)
+    monkeypatch.setattr(history, "ABB_DATABASE", db)
+    key = "123-1"
+    folder = stage.parent / key
+    folder.mkdir(mode=0o700)
+
+    def save(name, data):
+        path = folder / name
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    side = b"[]"
+    db.with_suffix(".sqlite.lineage.json").write_bytes(side)
+    data = db.read_bytes()
+    for name in ("warehouse", "restore"):
+        save(name + ".sqlite", data + (b"x" if fault == name else b""))
+        save(name + ".sqlite.lineage.json", b"[ ]" if fault == "lineage" else side)
+    proof = dict(
+        sha256=digest(data),
+        size=len(data),
+        verified=int(time.time()) - (7300 if fault == "expired" else 0),
+        lineage=digest(side),
+        restored=fault != "missing",
+        offline_delete=True,
+        backup_run=key,
+        workflow_sha="a" * 40,
+    )
+    save("verified.json", json.dumps(proof).encode())
+    preview = run(*args)["preview"]
+    with pytest.raises(ValueError):
+        run(*args, "rollback", preview)
+
+    def change(relevant):
+        with sqlite3.connect(db) as c:
+            c.execute(
+                "INSERT INTO collector_latest VALUES (?,'transaction','added',2,?)",
+                (
+                    "src" if relevant else "other",
+                    json.dumps(
+                        dict(record(BASE, dict(staged[2], format="archive")), id=90)
+                    ),
+                ),
+            )
+
+    if fault == "race":
+        original = history.abb_backup
+
+        def race(*a):
+            result = original(*a)
+            change(True)
+            return result
+
+        monkeypatch.setattr(history, "abb_backup", race)
+    else:
+        change(fault == "scope")
+        preview = run(*args)["preview"]
+    if fault == "substitution":
+        proof["size"] += 1
+    monkeypatch.setenv(
+        "REPORTS_ABB_BACKUP",
+        json.dumps(
+            dict(
+                run="../123-1" if fault == "ref" else key,
+                proof=proof,
+                preview=preview,
+                workflow=("b" if fault == "workflow" else "a") * 40,
+            )
+        ),
+    )
+    if fault == "ok":
+        result = run(*args, "import", preview)
+        assert result["abb_backup"] == proof
+        assert run(*args, "import", preview) == result
+        run(*args, "rollback", preview)
+        with sqlite3.connect(db) as c:
+            assert c.execute("SELECT count(*) FROM history_evidence").fetchone() == (0,)
+            assert c.execute(
+                "SELECT count(*) FROM collector_latest WHERE source_id='other'"
+            ).fetchone() == (1,)
+    else:
+        with pytest.raises(ValueError):
+            run(*args, "import", preview)
+    assert not list(stage.glob("*.sqlite"))
