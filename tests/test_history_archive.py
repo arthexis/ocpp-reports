@@ -470,8 +470,8 @@ def test_abb_proof(staged, monkeypatch, fault):
     db, stage, *_ = args
     stage = stage.rename(stage.parent / "stage")
     args = (db, stage, *args[2:])
-    monkeypatch.setattr(history, "ABB_ROOT", stage.parent)
-    monkeypatch.setattr(history, "ABB_DATABASE", db)
+    monkeypatch.setattr(history, "RUNNER_STATE", stage.parent.parent)
+    monkeypatch.setattr(history, "RUNNER_DATABASE", db)
     key = "123-1"
     folder = stage.parent / key
     folder.mkdir(mode=0o700)
@@ -515,21 +515,21 @@ def test_abb_proof(staged, monkeypatch, fault):
             )
 
     if fault == "race":
-        original = history.abb_backup
+        original = history.runner_backup
 
         def race(*a):
             result = original(*a)
             change(True)
             return result
 
-        monkeypatch.setattr(history, "abb_backup", race)
+        monkeypatch.setattr(history, "runner_backup", race)
     else:
         change(fault == "scope")
         preview = run(*args)["preview"]
     if fault == "substitution":
         proof["size"] += 1
     monkeypatch.setenv(
-        "REPORTS_ABB_BACKUP",
+        "REPORTS_RUNNER_BACKUP",
         json.dumps(
             dict(
                 run="../123-1" if fault == "ref" else key,
@@ -541,7 +541,7 @@ def test_abb_proof(staged, monkeypatch, fault):
     )
     if fault == "ok":
         result = run(*args, "import", preview)
-        assert result["abb_backup"] == proof
+        assert result["runner_backup"] == proof
         assert run(*args, "import", preview) == result
         run(*args, "rollback", preview)
         with sqlite3.connect(db) as c:
