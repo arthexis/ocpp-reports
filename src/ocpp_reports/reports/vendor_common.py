@@ -11,7 +11,7 @@ import io
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-HEADERS = ("LOCACION", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
+HEADERS = ("Ubicación", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
            "WH INICIO", "WH FINAL", "WH USADOS", "% INICIAL",
            "% FINAL", "RAZON FINAL")
 

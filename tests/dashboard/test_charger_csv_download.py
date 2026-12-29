@@ -74,7 +74,7 @@ def test_csv_download_all_rows_exact_scope_and_safe_cells(tmp_path):
     assert response.headers["content-type"].startswith("text/csv")
     data = rows(response)
     assert tuple(data[0]) == CHARGER_HEADERS == (
-        "LOCACION", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
+        "Ubicación", "CONECTOR", "FECHA INICIO", "FECHA FINAL",
         "WH INICIO", "WH FINAL", "WH USADOS", "% INICIAL", "% FINAL", "RFID")
     assert all(len(row) == 10 for row in data)
     assert "SUM(1,1)" not in response.text
