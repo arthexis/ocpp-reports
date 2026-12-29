@@ -460,6 +460,9 @@ def test_concurrent_writer_during_backup(staged, monkeypatch, relevant):
         "missing",
         "scope",
         "race",
+        "swap",
+        "rewrite",
+        "no_seal",
     ],
 )
 def test_abb_proof(staged, monkeypatch, fault):
@@ -519,7 +522,8 @@ def test_abb_proof(staged, monkeypatch, fault):
 
         def race(*a):
             result = original(*a)
-            change(True)
+            if len(a) == 8:
+                change(True)
             return result
 
         monkeypatch.setattr(history, "runner_backup", race)
@@ -538,6 +542,25 @@ def test_abb_proof(staged, monkeypatch, fault):
                 workflow=("b" if fault == "workflow" else "a") * 40,
             )
         ),
+    )
+    import os
+
+    monkeypatch.setenv("REPORTS_RUNNER_PREFLIGHT", os.environ["REPORTS_RUNNER_BACKUP"])
+    if fault not in {"race", "swap", "rewrite", "ok", "no_seal"}:
+        with pytest.raises(ValueError):
+            run(*args)
+        return
+    seal = run(*args)["runner_seal"]
+    monkeypatch.delenv("REPORTS_RUNNER_PREFLIGHT")
+    if fault != "no_seal":
+        monkeypatch.setenv("REPORTS_RUNNER_SEAL", seal)
+    if fault == "swap":
+        save("replacement", data)
+        (folder / "replacement").replace(folder / "restore.sqlite")
+    if fault == "rewrite":
+        save("warehouse.sqlite", data)
+    monkeypatch.setattr(
+        history.hashlib, "file_digest", lambda *a: pytest.fail("offline rehash")
     )
     if fault == "ok":
         result = run(*args, "import", preview)
