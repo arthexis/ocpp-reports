@@ -24,7 +24,7 @@ class DeploymentOwnershipTests(unittest.TestCase):
         deploy = (ROOT / "deploy.sh").read_text()
         self.assertNotIn("status --json", deploy)
         self.assertNotIn("skipped Ansible", deploy)
-        self.assertIn("exec ansible-playbook", deploy)
+        self.assertIn("exec ./bootstrap/run-playbook.sh", deploy)
 
 
 if __name__ == "__main__":

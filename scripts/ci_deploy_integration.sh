@@ -27,7 +27,8 @@ export OCPP_REPORTS_NGINX_ENABLED=false
 export OCPP_REPORTS_LOCAL_INGEST_ENABLED=false
 export OCPP_REPORTS_INSTALL_ROOT="/opt/ocpp-reports-ci"
 export OCPP_REPORTS_CLI_LINK="/usr/local/bin/ocpp-reports-ci"
-./deploy.sh --${role}
+./deploy.sh --${role} 2>&1 | tee /tmp/ocpp-reports-controller.log
+grep -F 'Ansible controller source=installed core=' /tmp/ocpp-reports-controller.log
 test -f "$OCPP_REPORTS_INSTALL_ROOT/role"
 test "$(cat "$OCPP_REPORTS_INSTALL_ROOT/role")" = "${role}"
 test -x "$OCPP_REPORTS_CLI_LINK"

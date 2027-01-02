@@ -121,4 +121,4 @@ fi
 # Always reconcile the requested role. A linked release and an exit-zero CLI
 # do not prove that post-activation Ansible tasks completed successfully.
 # Ansible is idempotent; failed deployments must be retryable.
-exec ansible-playbook -i localhost, -c local ansible/playbook.yml -e "reports_role=$role"
+exec ./bootstrap/run-playbook.sh -i localhost, -c local ansible/playbook.yml -e "reports_role=$role"
