@@ -43,8 +43,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - name: Install preflight dependencies
         run: python3 -m pip install '.[test]' ansible-core ansible-lint
+      - name: Check shared controller and playbooks with Ansibler
+        run: |
+          set -eu
+          pin=$(cat bootstrap/ANSIBLER.REVISION)
+          source_dir="$RUNNER_TEMP/ansibler-source"
+          git init -q "$source_dir"
+          git -C "$source_dir" fetch --depth=1 https://github.com/arthexis/ansibler.git "$pin"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+          test "$(git -C "$source_dir" rev-parse HEAD)" = "$pin"
+          for file in controller.sh controller_probe.py run-playbook.sh; do
+            cmp "bootstrap/$file" "$source_dir/bootstrap/$file"
+          done
+          python -m venv "$RUNNER_TEMP/ansibler-lint"
+          "$RUNNER_TEMP/ansibler-lint/bin/python" -m pip install "$source_dir"
+          "$RUNNER_TEMP/ansibler-lint/bin/ansibler" check .
       - name: Fast preflight (rendered artifacts, shell, Ansible)
         run: bash scripts/preflight.sh --quick
 
@@ -103,6 +121,9 @@ jobs:
           mode="$(git ls-files --stage -- deploy.sh | awk '{print $1}')"
           test "$mode" = 100755 || { echo "::error::deploy.sh Git mode must be 100755 (got ${mode:-missing})"; exit 1; }
           test -x deploy.sh || { echo '::error::deploy.sh is not executable'; exit 1; }
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - name: Install Ansible
         run: python3 -m pip install ansible-core
       - name: Run isolated role deployment integration
